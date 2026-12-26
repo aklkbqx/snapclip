@@ -22,6 +22,15 @@ brew upgrade snapclip
 snapclip install
 ```
 
+From `0.4.0`, screenshots and screen recordings are saved without metadata and under a neutral name such as `image-7f3a9c2e.png`. To go back to the old behaviour, set this in `~/.config/snapclip/config.json` and run `snapclip install` again:
+
+```json
+{
+  "fileNaming": "original",
+  "stripMetadata": false
+}
+```
+
 ## Release archive
 
 Download `snapclip_<version>_darwin_universal.tar.gz` and `SHA256SUMS` from [GitHub Releases](https://github.com/aklkbqx/snapclip/releases/latest), check the archive, and put `snapclip` on your `PATH`:

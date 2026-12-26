@@ -110,7 +110,7 @@ struct PipelineIntegrationTests {
         let preview = MockPreviewPresenter()
         let sink = RecordingSink()
         let pipeline = SnapClipPipeline(
-            config: SnapClipConfig(keepFile: true, showFloatingPreview: true),
+            config: SnapClipConfig(keepFile: true, showFloatingPreview: true, fileNaming: .original),
             pasteboardWriter: pasteboard,
             previewPresenter: preview,
             sinks: [sink],
@@ -160,7 +160,7 @@ struct PipelineIntegrationTests {
 
         let pasteboard = MockPasteboardWriter()
         let pipeline = SnapClipPipeline(
-            config: SnapClipConfig(keepFile: false, showFloatingPreview: false),
+            config: SnapClipConfig(keepFile: false, showFloatingPreview: false, fileNaming: .original),
             pasteboardWriter: pasteboard,
             logger: TestLogger()
         )
@@ -192,7 +192,8 @@ struct PipelineIntegrationTests {
             stateDirectory: "~/state",
             logPath: "~/logs/snapclip.log",
             keepFile: true,
-            showFloatingPreview: false
+            showFloatingPreview: false,
+            fileNaming: .original
         )
         let stagingURL = config.stagingURL(homeDirectory: home.path)
         let destURL = config.destinationURL(homeDirectory: home.path)
@@ -250,7 +251,8 @@ struct PipelineIntegrationTests {
             stateDirectory: "~/state",
             logPath: "~/logs/snapclip.log",
             keepFile: true,
-            showFloatingPreview: true
+            showFloatingPreview: true,
+            fileNaming: .original
         )
         let stagingURL = config.stagingURL(homeDirectory: home.path)
         let destURL = config.destinationURL(homeDirectory: home.path)
@@ -287,7 +289,8 @@ struct PipelineIntegrationTests {
             try await Task.sleep(nanoseconds: 50_000_000)
         }
 
-        #expect(pasteboard.writes.map(\.data) == [firstPNG, secondPNG])
+        let expected = try [firstPNG, secondPNG].map { try MetadataSanitizer.sanitize($0).data }
+        #expect(pasteboard.writes.map(\.data) == expected)
         #expect(preview.shownURLs.compactMap { $0?.lastPathComponent } == ["1-OlderLarger.png", "2-NewerSmaller.png"])
         #expect(FileManager.default.fileExists(atPath: destURL.appendingPathComponent("1-OlderLarger.png").path))
         #expect(FileManager.default.fileExists(atPath: destURL.appendingPathComponent("2-NewerSmaller.png").path))
@@ -346,7 +349,8 @@ struct PipelineIntegrationTests {
             stateDirectory: "~/state",
             logPath: "~/logs/snapclip.log",
             keepFile: true,
-            showFloatingPreview: true
+            showFloatingPreview: true,
+            fileNaming: .original
         )
         let stagingURL = config.stagingURL(homeDirectory: home.path)
         let destURL = config.destinationURL(homeDirectory: home.path)
@@ -430,7 +434,7 @@ struct PipelineIntegrationTests {
         let pasteboard = MockPasteboardWriter()
         let preview = MockPreviewPresenter()
         let pipeline = SnapClipPipeline(
-            config: SnapClipConfig(copyScreenRecordingsToClipboard: false),
+            config: SnapClipConfig(copyScreenRecordingsToClipboard: false, fileNaming: .original),
             pasteboardWriter: pasteboard,
             previewPresenter: preview,
             logger: TestLogger()
@@ -458,7 +462,8 @@ struct PipelineIntegrationTests {
             stateDirectory: "~/state",
             logPath: "~/logs/snapclip.log",
             keepFile: true,
-            showFloatingPreview: true
+            showFloatingPreview: true,
+            fileNaming: .original
         )
         let stagingURL = config.stagingURL(homeDirectory: home.path)
         let destURL = config.destinationURL(homeDirectory: home.path)

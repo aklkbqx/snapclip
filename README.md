@@ -18,9 +18,11 @@ With stock macOS, `Cmd+Shift+4` saves a file but does not copy it, and the file 
 
 - **Copied at once.** Press `Cmd+Shift+3`, `4`, or `5`, then paste with `Cmd+V`.
 - **Saved at once.** The file lands on your Desktop with no 5-second wait.
+- **No hidden details.** Screenshots are cleaned of metadata before they are copied or saved, and get a neutral name such as `image-7f3a9c2e.png` with no date or time.
+- **Warns about secrets.** If a screenshot seems to show a password, key, email address, card number, or phone number, the card offers to cover it. The check runs on your Mac.
 - **No permissions.** macOS still takes the screenshot, so SnapClip needs no Screen Recording or Accessibility access.
 
-A small preview card shows up in the corner without taking focus. Drag it into another app, click to open it in Preview, or hover for Trash and Close.
+A small preview card shows up in the corner without taking focus. Drag it into another app, click to open it in Preview, or hover for Trash, Close, and a button that adds a presentation frame.
 
 ## Install
 
@@ -55,9 +57,25 @@ The two most common changes go in `~/.config/snapclip/config.json`:
 - `destinationDirectory`: where screenshots are saved (default `~/Desktop`).
 - `keepFile`: set to `false` to copy to the clipboard only and keep no file.
 
+- `fileNaming`: set to `"original"` to keep the macOS name, such as `Screenshot 2026-12-25 at 10.30.00.png`.
+
 All options and commands: [docs/reference.md](docs/reference.md).
 
+## Clean images you already have
+
+```sh
+snapclip clean photo.jpg old-screenshot.png
+```
+
+This saves cleaned copies next to the originals. Add `--in-place` to replace the originals instead.
+
 ## FAQ
+
+**What does cleaning remove?**
+EXIF, XMP, text comments, timestamps, GPS, and colour profiles that belong to one monitor, plus the tags macOS attaches to screenshot files. PNG and JPEG pixels are not changed, unless the image uses a monitor's own colour profile; then it is converted to a standard one. Screen recordings lose their author tag and recording time; the video and sound are not changed. If a capture cannot be cleaned, SnapClip does not copy or save it and tells you so. Cleaning does not hide what is visible in the picture. Details: [docs/how-it-works.md](docs/how-it-works.md#metadata-cleaning).
+
+**Can I rely on the sensitive text warning?**
+Treat it as a second pair of eyes. It can miss text, and the first version is already on the clipboard when the warning appears, so a clipboard manager may have kept it. Details: [docs/how-it-works.md](docs/how-it-works.md#sensitive-text-warning).
 
 **How does it work without Screen Recording permission?**
 SnapClip does not record the screen or watch the keyboard. `snapclip install` points macOS's own screenshots at a private folder, and SnapClip copies and moves each finished file from there. Details: [docs/how-it-works.md](docs/how-it-works.md).

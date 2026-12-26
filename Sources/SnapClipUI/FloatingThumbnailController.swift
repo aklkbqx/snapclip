@@ -9,6 +9,11 @@ public final class FloatingThumbnailController: PreviewPresenting {
     private var dismissTimer: Timer?
     private var currentFileURL: URL?
     private var isDismissing = false
+    private var card: ThumbnailPreviewView?
+    private var editor: (any CaptureEditing)?
+    private var isEditing = false
+    /// A card with a warning stays long enough to read it and press the button.
+    private static let warningDismissSeconds = 10.0
 
     public init() {}
 
@@ -37,12 +42,62 @@ public final class FloatingThumbnailController: PreviewPresenting {
         hoverDismissSeconds: Double,
         onTrashRequested: @escaping @Sendable (URL) -> Bool
     ) async {
+        await present(
+            imageData: imageData,
+            fileURL: fileURL,
+            mediaKind: mediaKind,
+            editor: nil,
+            autoDismissSeconds: autoDismissSeconds,
+            hoverDismissSeconds: hoverDismissSeconds,
+            onTrashRequested: onTrashRequested
+        )
+    }
+
+    nonisolated public func showEditablePreview(
+        imageData: Data,
+        fileURL: URL?,
+        editor: any CaptureEditing,
+        autoDismissSeconds: Double,
+        hoverDismissSeconds: Double,
+        onTrashRequested: @escaping @Sendable (URL) -> Bool
+    ) async {
+        await present(
+            imageData: imageData,
+            fileURL: fileURL,
+            mediaKind: .image,
+            editor: editor,
+            autoDismissSeconds: autoDismissSeconds,
+            hoverDismissSeconds: hoverDismissSeconds,
+            onTrashRequested: onTrashRequested
+        )
+    }
+
+    nonisolated public func showSensitiveTextWarning(_ kinds: [SensitiveTextKind], editorID: UUID) async {
+        await MainActor.run {
+            guard self.editor?.id == editorID, !self.isDismissing, let card = self.card else { return }
+            card.showSensitiveTextWarning(kinds)
+            // A running edit restarts the timer itself.
+            if !card.isHovered, !self.isEditing { self.scheduleDismiss(after: Self.warningDismissSeconds) }
+        }
+    }
+
+    nonisolated private func present(
+        imageData: Data?,
+        fileURL: URL?,
+        mediaKind: PreviewMediaKind,
+        editor: (any CaptureEditing)?,
+        autoDismissSeconds: Double,
+        hoverDismissSeconds: Double,
+        onTrashRequested: @escaping @Sendable (URL) -> Bool
+    ) async {
         await MainActor.run {
             let resolvedImage: NSImage?
             if let imageData, let decoded = NSImage(data: imageData) {
                 resolvedImage = decoded
             } else if case .video = mediaKind {
-                resolvedImage = Self.makeVideoFallbackImage()
+                resolvedImage = Self.makeSymbolImage("video.fill", label: "Screen Recording")
+            } else if case .blocked = mediaKind {
+                resolvedImage = Self.makeSymbolImage("exclamationmark.shield.fill", label: "Capture blocked")
             } else {
                 resolvedImage = nil
             }
@@ -51,6 +106,7 @@ public final class FloatingThumbnailController: PreviewPresenting {
                 image: image,
                 fileURL: fileURL,
                 mediaKind: mediaKind,
+                editor: editor,
                 autoDismissSeconds: autoDismissSeconds,
                 hoverDismissSeconds: hoverDismissSeconds,
                 onTrashRequested: onTrashRequested
@@ -62,12 +118,14 @@ public final class FloatingThumbnailController: PreviewPresenting {
         image: NSImage,
         fileURL: URL?,
         mediaKind: PreviewMediaKind = .image,
+        editor: (any CaptureEditing)? = nil,
         autoDismissSeconds: Double = 4.5,
         hoverDismissSeconds: Double = 2.5,
         onTrashRequested: @escaping @Sendable (URL) -> Bool = { _ in false }
     ) {
         dismissImmediately()
         currentFileURL = fileURL
+        self.editor = editor
         isDismissing = false
 
         let mouse = NSEvent.mouseLocation
@@ -110,10 +168,12 @@ public final class FloatingThumbnailController: PreviewPresenting {
         panel.ignoresMouseEvents = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
 
-        let trashHandler: (() -> Void)? = fileURL.map { url in
+        let trashHandler: (() -> Void)? = fileURL.map { _ in
             { [weak self] in
+                // An edit can give the saved file a new name, so ask for the current one.
+                guard let self, !self.isEditing, let url = self.currentFileURL else { return }
                 if onTrashRequested(url) {
-                    self?.animateOut()
+                    self.animateOut()
                 }
             }
         }
@@ -130,8 +190,18 @@ public final class FloatingThumbnailController: PreviewPresenting {
                 self?.animateOut()
             },
             onTrash: trashHandler,
+            onRedact: editor.map { editor in
+                { [weak self] in
+                    self?.edit(done: "Redacted") { try await editor.redact() }
+                }
+            },
+            onFrameChange: editor.map { editor in
+                { [weak self] framed in
+                    self?.edit(done: framed ? "Framed" : "Copied", framed: framed) { try await editor.setFramed(framed) }
+                }
+            },
             onHoverChange: { [weak self] hovering in
-                guard let self, !self.isDismissing else { return }
+                guard let self, !self.isDismissing, !self.isEditing else { return }
                 if hovering {
                     self.dismissTimer?.invalidate()
                 } else {
@@ -141,6 +211,7 @@ public final class FloatingThumbnailController: PreviewPresenting {
         )
 
         panel.contentView = view
+        card = view
         panel.alphaValue = 0.0
         panel.orderFrontRegardless()
         self.panel = panel
@@ -155,6 +226,34 @@ public final class FloatingThumbnailController: PreviewPresenting {
         scheduleDismiss(after: autoDismissSeconds)
     }
 
+    /// Runs one edit at a time and keeps the card open until its result is visible.
+    private func edit(
+        done: String,
+        framed: Bool? = nil,
+        _ operation: @escaping @Sendable () async throws -> CaptureEdit
+    ) {
+        guard !isEditing, !isDismissing, let card, let editorID = editor?.id else { return }
+        isEditing = true
+        dismissTimer?.invalidate()
+        card.setEditing(true)
+        Task {
+            let result: Result<CaptureEdit, any Error>
+            do { result = .success(try await operation()) } catch { result = .failure(error) }
+            // A newer capture may have replaced this card in the meantime.
+            guard self.editor?.id == editorID else { return }
+            isEditing = false
+            card.setEditing(false)
+            switch result {
+            case .success(let edit):
+                currentFileURL = edit.fileURL
+                card.show(edit, done: done, framed: framed)
+            case .failure:
+                card.showEditFailure()
+            }
+            if !card.isHovered { scheduleDismiss(after: Self.warningDismissSeconds) }
+        }
+    }
+
     private func scheduleDismiss(after seconds: TimeInterval) {
         dismissTimer?.invalidate()
         dismissTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
@@ -165,7 +264,7 @@ public final class FloatingThumbnailController: PreviewPresenting {
     }
 
     private func openInPreview() {
-        guard !isDismissing else { return }
+        guard !isDismissing, !isEditing else { return }
         if let url = currentFileURL {
             NSWorkspace.shared.open(url)
         }
@@ -189,6 +288,9 @@ public final class FloatingThumbnailController: PreviewPresenting {
                 panel.orderOut(nil)
                 if self?.panel === panel {
                     self?.panel = nil
+                    self?.card = nil
+                    // Releases the capture held for editing.
+                    self?.editor = nil
                     self?.isDismissing = false
                 }
             }
@@ -201,14 +303,17 @@ public final class FloatingThumbnailController: PreviewPresenting {
         dismissTimer = nil
         panel?.orderOut(nil)
         panel = nil
+        card = nil
+        editor = nil
+        isEditing = false
     }
 
-    private static func makeVideoFallbackImage() -> NSImage {
+    private static func makeSymbolImage(_ symbolName: String, label: String) -> NSImage {
         let size = NSSize(width: 204, height: 128)
         return NSImage(size: size, flipped: false) { rect in
             NSColor(calibratedWhite: 0.14, alpha: 1.0).setFill()
             rect.fill()
-            if let sym = NSImage(systemSymbolName: "video.fill", accessibilityDescription: "Screen Recording") {
+            if let sym = NSImage(systemSymbolName: symbolName, accessibilityDescription: label) {
                 let config = NSImage.SymbolConfiguration(pointSize: 34, weight: .medium)
                     .applying(.init(paletteColors: [.white]))
                 let styled = sym.withSymbolConfiguration(config) ?? sym

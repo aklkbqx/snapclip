@@ -69,6 +69,8 @@ public struct CapturedArtifact: Sendable {
 public enum PreviewMediaKind: Equatable, Sendable {
     case image
     case video(durationSeconds: Double?, copiedToClipboard: Bool = false)
+    /// The capture's metadata could not be removed, so nothing was copied or saved.
+    case blocked
 }
 
 /// Immutable representation of a finalized screen recording ready for placement and preview presentation.
@@ -102,6 +104,8 @@ public struct CapturedVideoArtifact: Sendable {
 public enum CaptureProcessingResult: Equatable, Sendable {
     case processedImage(fileName: String, copiedToClipboard: Bool, destinationPath: String?)
     case movedRecording(fileName: String, destinationPath: String)
+    case blockedUncleanImage(fileName: String)
+    case blockedUncleanRecording(fileName: String)
     case skippedIncomplete(fileName: String)
     case ignored(fileName: String)
 }

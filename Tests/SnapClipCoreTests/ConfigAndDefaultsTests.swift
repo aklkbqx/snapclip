@@ -60,7 +60,28 @@ struct ConfigAndDefaultsTests {
         #expect(loaded.previewAutoDismissSeconds == 3.0)
         #expect(loaded.showFloatingPreview == true)
         #expect(loaded.copyScreenRecordingsToClipboard == true)
+        #expect(loaded.stripMetadata == true)
+        #expect(loaded.detectSensitiveText == true)
+        #expect(loaded.fileNaming == .neutral)
         #expect(loaded.destinationURL(homeDirectory: dir.path).path == dir.appendingPathComponent("Desktop").path)
+    }
+
+    @Test("Reads stripMetadata and fileNaming, and rejects an unknown naming style")
+    func loadsPrivacyConfig() throws {
+        let dir = try TestFixtures.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let configPath = dir.appendingPathComponent("config.json")
+
+        try Data(#"{"stripMetadata": false, "fileNaming": "original", "detectSensitiveText": false}"#.utf8).write(to: configPath)
+        let loaded = try SnapClipConfig.load(from: configPath.path, homeDirectory: dir.path)
+        #expect(loaded.stripMetadata == false)
+        #expect(loaded.detectSensitiveText == false)
+        #expect(loaded.fileNaming == .original)
+
+        try Data(#"{"fileNaming": "secret"}"#.utf8).write(to: configPath)
+        #expect(throws: (any Error).self) {
+            try SnapClipConfig.load(from: configPath.path, homeDirectory: dir.path)
+        }
     }
 
     @Test("Install backs up original defaults once and uninstall restores exact state")

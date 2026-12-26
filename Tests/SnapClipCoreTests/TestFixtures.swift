@@ -65,9 +65,16 @@ enum TestFixtures {
         at url: URL,
         width: Int = 64,
         height: Int = 48,
-        durationSeconds: Double = 0.2
+        durationSeconds: Double = 0.2,
+        author: String? = nil
     ) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        if let author {
+            let item = AVMutableMetadataItem()
+            item.identifier = .quickTimeMetadataAuthor
+            item.value = author as NSString
+            writer.metadata = [item]
+        }
         let settings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,

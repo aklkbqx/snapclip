@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 (2026-12-26)
+
+- Remove metadata from every screenshot before it reaches the clipboard or `destinationDirectory`: EXIF, XMP, text, timestamps, monitor-specific colour profiles, and the extended attributes macOS adds. PNG and JPEG are cleaned without re-encoding, except when a monitor profile has to be converted; HEIC, TIFF, and WebP become PNG. Finder and Spotlight no longer list saved files as screenshots.
+- Remove the author tag, recording times, and extended attributes from screen recordings. This happens inside the file, without exporting it again, and leaves the video and sound data unchanged.
+- Never copy or save a capture that could not be cleaned. The preview card shows `Not copied`, and the original stays in `~/.local/state/snapclip/failed`.
+- **Changed default:** save captures under a neutral name such as `image-7f3a9c2e.png` or `video-7f3a9c2e.mov`, with no date or time. Set `fileNaming` to `"original"` to keep the macOS name, and `stripMetadata` to `false` to turn cleaning off.
+- Warn on the preview card when a screenshot seems to show a password, key, email address, card number, or phone number. Redact covers it with solid boxes in the clipboard and the saved file. Text is read on the Mac and never logged. Turn it off with `detectSensitiveText`.
+- Add a frame button to the preview card that puts the screenshot on a background with rounded corners and a shadow, at full size. Click again to undo.
+- Add `snapclip clean <image>...` to clean existing images, with `--output`, `--in-place`, and `--json`.
+- Add a `metadata_clean` check to `snapclip doctor`.
+
 ## 0.3.0 (2026-11-18)
 
 - Copy finalized `Cmd+Shift+5` screen recordings (`.mov` / `.mp4`) to the macOS clipboard as a native file URL (`public.file-url`) after moving them to `destinationDirectory`, enabling direct `Cmd+V` pasting into Finder, chat apps, and browsers.

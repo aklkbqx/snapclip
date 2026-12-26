@@ -1,5 +1,26 @@
 import Foundation
 
+/// How saved images and recordings are named.
+public enum FileNaming: String, Codable, Sendable {
+    /// `image-7f3a9c2e.png`: a random name that reveals neither the capture time nor that it is a screenshot.
+    case neutral
+    /// The name macOS chose, such as `Screenshot 2026-01-31 at 09.41.00.png`.
+    case original
+
+    public func fileName(
+        forOriginal originalName: String,
+        fileExtension: String,
+        neutralPrefix: String = "image"
+    ) -> String {
+        switch self {
+        case .neutral:
+            return "\(neutralPrefix)-\(UUID().uuidString.prefix(8).lowercased()).\(fileExtension)"
+        case .original:
+            return "\((originalName as NSString).deletingPathExtension).\(fileExtension)"
+        }
+    }
+}
+
 /// Runtime configuration for SnapClip watcher, pasteboard, destination, and floating preview.
 public struct SnapClipConfig: Codable, Equatable, Sendable {
     public var stagingDirectory: String
@@ -14,6 +35,10 @@ public struct SnapClipConfig: Codable, Equatable, Sendable {
     public var maxLogSizeBytes: Int
     public var watchScreenRecordings: Bool
     public var copyScreenRecordingsToClipboard: Bool
+    public var stripMetadata: Bool
+    /// Looks for emails, phone numbers, card numbers, and keys on this Mac and offers to cover them.
+    public var detectSensitiveText: Bool
+    public var fileNaming: FileNaming
 
     public static let defaultConfigPath = "~/.config/snapclip/config.json"
 
@@ -29,7 +54,10 @@ public struct SnapClipConfig: Codable, Equatable, Sendable {
         includeTiffOnPasteboard: Bool = true,
         maxLogSizeBytes: Int = 1_048_576,
         watchScreenRecordings: Bool = true,
-        copyScreenRecordingsToClipboard: Bool = true
+        copyScreenRecordingsToClipboard: Bool = true,
+        stripMetadata: Bool = true,
+        detectSensitiveText: Bool = true,
+        fileNaming: FileNaming = .neutral
     ) {
         self.stagingDirectory = stagingDirectory
         self.destinationDirectory = destinationDirectory
@@ -43,6 +71,9 @@ public struct SnapClipConfig: Codable, Equatable, Sendable {
         self.maxLogSizeBytes = maxLogSizeBytes
         self.watchScreenRecordings = watchScreenRecordings
         self.copyScreenRecordingsToClipboard = copyScreenRecordingsToClipboard
+        self.stripMetadata = stripMetadata
+        self.detectSensitiveText = detectSensitiveText
+        self.fileNaming = fileNaming
     }
 
     /// Loads config from `path` (if present), filling any omitted keys with defaults.
@@ -70,7 +101,10 @@ public struct SnapClipConfig: Codable, Equatable, Sendable {
             includeTiffOnPasteboard: partial.includeTiffOnPasteboard ?? defaults.includeTiffOnPasteboard,
             maxLogSizeBytes: max(16_384, partial.maxLogSizeBytes ?? defaults.maxLogSizeBytes),
             watchScreenRecordings: partial.watchScreenRecordings ?? defaults.watchScreenRecordings,
-            copyScreenRecordingsToClipboard: partial.copyScreenRecordingsToClipboard ?? defaults.copyScreenRecordingsToClipboard
+            copyScreenRecordingsToClipboard: partial.copyScreenRecordingsToClipboard ?? defaults.copyScreenRecordingsToClipboard,
+            stripMetadata: partial.stripMetadata ?? defaults.stripMetadata,
+            detectSensitiveText: partial.detectSensitiveText ?? defaults.detectSensitiveText,
+            fileNaming: partial.fileNaming ?? defaults.fileNaming
         )
     }
 
@@ -131,4 +165,7 @@ private struct PartialConfig: Codable {
     var maxLogSizeBytes: Int?
     var watchScreenRecordings: Bool?
     var copyScreenRecordingsToClipboard: Bool?
+    var stripMetadata: Bool?
+    var detectSensitiveText: Bool?
+    var fileNaming: FileNaming?
 }

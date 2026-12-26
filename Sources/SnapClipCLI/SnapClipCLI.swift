@@ -5,7 +5,7 @@ import SnapClipCore
 import SnapClipUI
 
 enum SnapClipVersion {
-    static let current = "0.3.0"
+    static let current = "0.4.0"
 }
 
 @main
@@ -29,6 +29,8 @@ struct SnapClipCLI {
                 try runDoctor(args: flags)
             case "config":
                 try runConfig(args: flags)
+            case "clean":
+                try runClean(args: flags)
             case "donate", "sponsor":
                 try runDonate(args: flags)
             case "version", "--version", "-v":
@@ -81,10 +83,15 @@ struct SnapClipCLI {
             app.setActivationPolicy(.accessory)
 
             let previewController = FloatingThumbnailController()
+            // The warning lives on the card, so without a card there is nothing to scan for.
+            let detector = config.detectSensitiveText && config.showFloatingPreview
+                ? VisionSensitiveContentDetector() : nil
+            detector?.preload()
             let pipeline = SnapClipPipeline(
                 config: config,
                 pasteboardWriter: SystemPasteboardWriter(),
-                previewPresenter: config.showFloatingPreview ? previewController : nil
+                previewPresenter: config.showFloatingPreview ? previewController : nil,
+                sensitiveContentDetector: detector
             )
             let watcher = CaptureWatcher(config: config, pipeline: pipeline)
 
@@ -279,6 +286,68 @@ struct SnapClipCLI {
         }
     }
 
+    private static func runClean(args: [String]) throws {
+        var inputs: [String] = []
+        var placement = ImageCleaner.Placement.besideOriginal
+        var jsonOutput = false
+        var onlyPaths = false
+        var idx = 0
+        while idx < args.count {
+            let arg = args[idx]
+            switch arg {
+            case _ where onlyPaths || !arg.hasPrefix("-"):
+                inputs.append(arg)
+            case "--":
+                onlyPaths = true
+            case "--json":
+                jsonOutput = true
+            case "--in-place", "--output":
+                guard placement == .besideOriginal else {
+                    throw CLIError.invalidArgument("Use either --in-place or --output, once")
+                }
+                if arg == "--in-place" {
+                    placement = .inPlace
+                } else {
+                    idx += 1
+                    guard idx < args.count else {
+                        throw CLIError.invalidArgument("--output requires a folder path")
+                    }
+                    placement = .directory(URL(fileURLWithPath: args[idx], isDirectory: true))
+                }
+            default:
+                throw CLIError.invalidArgument("Unknown option for clean: \(arg)")
+            }
+            idx += 1
+        }
+        guard !inputs.isEmpty else {
+            throw CLIError.invalidArgument("Usage: snapclip clean <image>... [--output <dir>] [--in-place] [--json]")
+        }
+
+        let naming = try SnapClipConfig.load().fileNaming
+        let cleaner = ImageCleaner()
+        let results = inputs.map { input in
+            do {
+                let output = try cleaner.clean(URL(fileURLWithPath: input), placement: placement, naming: naming)
+                return CleanResult(input: input, output: output.path, error: nil)
+            } catch {
+                return CleanResult(input: input, output: nil, error: error.localizedDescription)
+            }
+        }
+
+        if jsonOutput {
+            try printJSON(results)
+        } else {
+            for result in results {
+                if let output = result.output {
+                    print("\(result.input) -> \(output)")
+                } else {
+                    fputs("\(result.input): \(result.error ?? "failed")\n", stderr)
+                }
+            }
+        }
+        if results.contains(where: { $0.error != nil }) { exit(1) }
+    }
+
     private static func runDonate(args: [String]) throws {
         var jsonOutput = false
         var openBrowser = false
@@ -451,12 +520,20 @@ struct SnapClipCLI {
               Run diagnostics and exit non-zero on issues
           config [show|init|path]
               Inspect or initialize ~/.config/snapclip/config.json
+          clean <image>... [--output <dir>] [--in-place] [--json]
+              Save copies without metadata; --in-place replaces the originals
           donate [github] [--open] [--json]
               Show or open the GitHub Sponsors support link
           version
               Print version
         """)
     }
+}
+
+private struct CleanResult: Encodable {
+    let input: String
+    let output: String?
+    let error: String?
 }
 
 private enum CLIError: LocalizedError {

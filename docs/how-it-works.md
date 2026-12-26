@@ -1,9 +1,9 @@
 # How SnapClip works
 
 ```text
-  Cmd+Shift+3 / 4 / 5 --> ~/.local/state/snapclip/staging --+--> clipboard (PNG + TIFF)
-                                                            +--> ~/Desktop/Screenshot ...png
-                                                            +--> corner preview on cursor display
+  Cmd+Shift+3 / 4 / 5 --> ~/.local/state/snapclip/staging --> remove metadata --+--> clipboard (PNG + TIFF)
+                                                                                +--> ~/Desktop/image-7f3a9c2e.png
+                                                                                +--> corner preview on cursor display
 ```
 
 SnapClip does not capture your screen or listen to the keyboard. macOS's own `screencapture` still takes every screenshot. That is why SnapClip needs no Screen Recording or Accessibility permission.
@@ -23,9 +23,53 @@ SnapClip does not capture your screen or listen to the keyboard. macOS's own `sc
 
 1. Sorts pending captures oldest-first, so quick bursts keep their order.
 2. Waits until the media is complete: images check format trailers, byte stability, and `ImageIO` pixel dimensions; screen recordings wait without blocking screenshots until `AVFoundation` reports a finalized playable asset and size stops changing.
-3. For screenshots, writes PNG plus LZW-compressed TIFF onto a single `NSPasteboardItem`.
-4. Moves the file into `destinationDirectory` (adding a number if the name is taken), copies finalized screen recording file URLs to the clipboard (`public.file-url`) when `copyScreenRecordingsToClipboard` is on, and displays the bottom-right corner preview card.
+3. For screenshots, removes metadata in memory and checks the result (see [Metadata cleaning](#metadata-cleaning)).
+4. Writes the cleaned PNG plus LZW-compressed TIFF onto a single `NSPasteboardItem`.
+5. Saves the cleaned image as a new file in `destinationDirectory` (adding a number if the name is taken) and removes the staged original.
+6. For screen recordings, removes metadata inside the file, moves it into `destinationDirectory`, and copies its URL to the clipboard (`public.file-url`) when `copyScreenRecordingsToClipboard` is on.
+7. Displays the bottom-right corner preview card.
 
 Files are matched by extension (`png`, `jpg`, `jpeg`, `heic`, `tiff`, `tif`, `webp`, plus `mov` / `mp4` when `watchScreenRecordings` is on), not by an English `Screenshot` prefix, so localized macOS file names work.
+
+## Metadata cleaning
+
+A stock macOS screenshot says "Screenshot" in its EXIF and XMP data, has the capture time in its name, and carries file tags with the capture type and screen area. With `stripMetadata` on (the default), SnapClip handles images like this:
+
+- **PNG:** rebuilt from only the parts needed to display it. Compressed pixel data is copied as is.
+- **JPEG:** metadata segments are dropped without compressing the picture again. Rotation is kept.
+- **HEIC, TIFF, WebP:** converted to PNG, because macOS cannot reliably strip these formats.
+- **Colour profiles:** sRGB, Display P3, and Adobe RGB are kept, written from macOS's own standard copy. Any other profile can identify a monitor, so the image is converted to sRGB or Display P3. Damaged files and PNGs with a rotation tag are also encoded again; every other PNG and JPEG keeps its exact pixels.
+- **File tags:** the result is a new file, so it has none of the original's extended attributes. macOS may add its own `com.apple.provenance`. Finder and Spotlight no longer list the file as a screenshot.
+
+Screen recordings are cleaned inside the file, so even a very long one needs no extra disk space and no export. SnapClip blanks the author tag and other metadata, sets the recording times to zero, and removes the file tags. The video and sound data are not touched.
+
+The result is checked again before use. If anything unexpected is left, or the file cannot be read, nothing is copied or saved: the preview card shows `Not copied`, and the original stays in `~/.local/state/snapclip/failed`.
+
+What cleaning does not cover:
+
+- Anything visible in the picture, such as names, tabs, or the clock.
+- Technical details a player needs, such as the picture size, frame rate, and codec of a recording.
+- The file's creation date on your own disk.
+
+`snapclip doctor` cleans a small test image (`metadata_clean`) to confirm this still works on your macOS version.
+
+## Sensitive text warning
+
+After a screenshot is copied, saved, and shown, SnapClip reads its text with Apple's Vision framework on your Mac. If it finds something that looks like a password, key, email address, card number, or phone number, the card shows `Sensitive` and a Redact button. Redact paints solid black boxes into the picture and replaces both the clipboard and the saved file, so the covered text is not in either one.
+
+SnapClip logs only what kind of text it found and how many times, never the text itself. Set `detectSensitiveText` to `false` to turn this off.
+
+What the warning does not cover:
+
+- The first version is already on the clipboard when the warning appears. A clipboard manager or a synced clipboard may have kept it.
+- Recognition can miss text, especially small or stylized text. Check the picture before you share it.
+- It reads Latin letters and digits, not Thai text or Thai national ID numbers. Screen recordings are not checked.
+- After SnapClip starts, macOS can take up to a minute to load the recognition model. A card that closes before then shows no warning.
+
+## Presentation frame
+
+Hover over the card and click the frame button to put the screenshot on a soft background with rounded corners and a shadow. This replaces both the clipboard and the saved file; click again while the card is open to undo it. The screenshot keeps its full size and is not scaled. Nothing is framed unless you click.
+
+Neither edit touches a file that another app has moved or changed, or a clipboard that already holds a newer capture. The card says so when that happens.
 
 Custom workflows can hook in through the `CapturePostProcessor` and `CaptureActionSink` protocols without changing the watcher.

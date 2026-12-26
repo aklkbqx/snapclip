@@ -5,20 +5,31 @@ import SnapClipCore
 /// Interactive floating preview view supporting click-to-open, drag-to-drop, swipe/right-click dismiss, and hover quick actions.
 @MainActor
 final class ThumbnailPreviewView: NSView, NSDraggingSource {
-    private let image: NSImage
-    private let fileURL: URL?
+    private var image: NSImage
+    private var fileURL: URL?
     private let mediaKind: PreviewMediaKind
     private let onClick: () -> Void
     private let onDismiss: () -> Void
     private let onTrash: (() -> Void)?
+    private let onRedact: (() -> Void)?
+    private let onFrameChange: ((Bool) -> Void)?
     private let onHoverChange: (Bool) -> Void
 
     private var mouseDownPoint: NSPoint?
     private var didStartDrag = false
-    private var isHovered = false
+    private(set) var isHovered = false
     private var trackingArea: NSTrackingArea?
     private var closeButton: NSButton?
     private var trashButton: NSButton?
+    private var redactButton: NSButton?
+    private var frameButton: NSButton?
+    private var isFramed = false
+    private var isEditing = false
+    private var badge: (text: String, isWarning: Bool)?
+
+    private var actionButtons: [NSButton] {
+        [closeButton, trashButton, redactButton, frameButton].compactMap { $0 }
+    }
 
     init(
         frame: NSRect,
@@ -28,6 +39,8 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         onClick: @escaping () -> Void,
         onDismiss: @escaping () -> Void,
         onTrash: (() -> Void)?,
+        onRedact: (() -> Void)? = nil,
+        onFrameChange: ((Bool) -> Void)? = nil,
         onHoverChange: @escaping (Bool) -> Void
     ) {
         self.image = image
@@ -36,6 +49,8 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         self.onClick = onClick
         self.onDismiss = onDismiss
         self.onTrash = onTrash
+        self.onRedact = onRedact
+        self.onFrameChange = onFrameChange
         self.onHoverChange = onHoverChange
         super.init(frame: frame)
 
@@ -51,6 +66,8 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
             toolTip = "Click to open recording, drag to another app, right-click to dismiss"
         case (.image, .some):
             toolTip = "Click to open in Preview, drag to another app, right-click to dismiss"
+        case (.blocked, _):
+            toolTip = "Metadata could not be removed, so this capture was not copied or saved. The original is in SnapClip's failed folder."
         default:
             toolTip = "Drag to another app, right-click to dismiss"
         }
@@ -85,7 +102,7 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
             let trashLabel: String
             switch mediaKind {
             case .video: trashLabel = "Move recording to Trash"
-            case .image: trashLabel = "Move screenshot to Trash"
+            case .image, .blocked: trashLabel = "Move screenshot to Trash"
             }
             let trashBtn = makeActionButton(
                 symbolName: "trash",
@@ -102,6 +119,96 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
             addSubview(trashBtn)
             trashButton = trashBtn
         }
+
+        // Bottom row: narrow cards have no room left at the top.
+        if onFrameChange != nil {
+            let button = makeActionButton(
+                symbolName: "photo.artframe",
+                accessibilityLabel: "Add presentation frame",
+                action: #selector(handleFramePressed)
+            )
+            button.frame = NSRect(x: closeBtn.frame.minX, y: padding, width: buttonSize, height: buttonSize)
+            button.autoresizingMask = [.minXMargin, .maxYMargin]
+            addSubview(button)
+            frameButton = button
+        }
+    }
+
+    /// Replaces the badge and offers a redact button that stays visible without hovering.
+    func showSensitiveTextWarning(_ kinds: [SensitiveTextKind]) {
+        guard onRedact != nil, redactButton == nil else { return }
+        let buttonSize: CGFloat = 22
+        let padding: CGFloat = 8
+        let found = kinds.map { $0.label.lowercased() }.joined(separator: ", ")
+        let button = makeActionButton(
+            symbolName: "eye.slash.fill",
+            accessibilityLabel: "Cover sensitive text (\(found)) in the clipboard and the saved file",
+            action: #selector(handleRedactPressed)
+        )
+        button.frame = NSRect(
+            x: bounds.width - buttonSize * 2 - padding - 6,
+            y: padding,
+            width: buttonSize,
+            height: buttonSize
+        )
+        button.autoresizingMask = [.minXMargin, .maxYMargin]
+        button.layer?.backgroundColor = Self.warningColor.cgColor
+        button.contentTintColor = .black
+        button.isEnabled = !isEditing
+        button.alphaValue = 1
+        button.isHidden = false
+        addSubview(button)
+        redactButton = button
+        setBadge("Sensitive", isWarning: true)
+        toolTip = "This capture may show: \(found). It is already on the clipboard."
+    }
+
+    func setEditing(_ editing: Bool) {
+        isEditing = editing
+        actionButtons.forEach { $0.isEnabled = !editing }
+    }
+
+    func show(_ edit: CaptureEdit, done: String, framed: Bool?) {
+        if let updated = NSImage(data: edit.imageData) { image = updated }
+        fileURL = edit.fileURL
+        if let framed {
+            isFramed = framed
+            let label = framed ? "Remove presentation frame" : "Add presentation frame"
+            frameButton?.toolTip = label
+            frameButton?.setAccessibilityLabel(label)
+        } else {
+            redactButton?.removeFromSuperview()
+            redactButton = nil
+        }
+
+        if edit.fileUpdate == .leftUnchanged {
+            setBadge("File unchanged", isWarning: true)
+            toolTip = "The saved file was moved, edited, or locked, so it does not have this change."
+                + (edit.clipboardUpdated ? " The clipboard does." : " The clipboard could not be updated either.")
+        } else if !edit.clipboardUpdated {
+            setBadge("Not copied", isWarning: true)
+            toolTip = "The clipboard could not be updated."
+        } else if redactButton != nil {
+            // Framing does not hide anything, so the warning stays.
+            setBadge("Sensitive", isWarning: true)
+        } else {
+            setBadge(done, isWarning: false)
+            toolTip = fileURL == nil ? "Drag to another app, right-click to dismiss"
+                : "Click to open in Preview, drag to another app, right-click to dismiss"
+        }
+        needsDisplay = true
+    }
+
+    func showEditFailure() {
+        setBadge("Edit failed", isWarning: true)
+        toolTip = "Nothing was changed in the clipboard or the saved file."
+    }
+
+    private static let warningColor = NSColor(calibratedRed: 1.0, green: 0.74, blue: 0.18, alpha: 1)
+
+    private func setBadge(_ text: String, isWarning: Bool) {
+        badge = (text, isWarning)
+        needsDisplay = true
     }
 
     private func makeActionButton(
@@ -138,6 +245,14 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         onTrash?()
     }
 
+    @objc private func handleRedactPressed() {
+        onRedact?()
+    }
+
+    @objc private func handleFramePressed() {
+        onFrameChange?(!isFramed)
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let existing = trackingArea {
@@ -168,7 +283,8 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
     }
 
     private func setActionButtonsVisible(_ visible: Bool) {
-        let buttons = [closeButton, trashButton].compactMap { $0 }
+        // The redact button is part of the warning, so hovering does not control it.
+        let buttons = actionButtons.filter { $0 !== redactButton }
         for btn in buttons {
             if visible { btn.isHidden = false }
         }
@@ -180,8 +296,7 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         }, completionHandler: { [weak self] in
             Task { @MainActor in
                 guard let self, !self.isHovered else { return }
-                self.closeButton?.isHidden = true
-                self.trashButton?.isHidden = true
+                self.actionButtons.filter { $0 !== self.redactButton }.forEach { $0.isHidden = true }
             }
         })
     }
@@ -201,7 +316,8 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
             let imgRatio = imgSize.width / max(imgSize.height, 1)
             let ratioDelta = max(viewRatio / imgRatio, imgRatio / viewRatio)
             // Use aspect-fit for extreme wide/tall captures so edges stay visible; aspect-fill otherwise.
-            let scale = ratioDelta > 1.65
+            // A frame is only recognizable when all four sides show.
+            let scale = ratioDelta > 1.65 || isFramed
                 ? min(insetBounds.width / imgSize.width, insetBounds.height / imgSize.height)
                 : max(insetBounds.width / imgSize.width, insetBounds.height / imgSize.height)
 
@@ -256,34 +372,45 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         }
     }
 
-    private func drawStatusBadge() {
-        let badgeString: String
+    private var defaultBadgeText: String {
         switch mediaKind {
         case .image:
-            badgeString = "Copied"
+            return "Copied"
+        case .blocked:
+            return "Not copied"
         case .video(let duration, let copiedToClipboard):
             let statusWord = copiedToClipboard ? "Copied" : "Saved"
             if let duration, duration > 0 {
                 let totalSeconds = max(1, Int(duration.rounded()))
-                badgeString = String(format: "%@ · %d:%02d", statusWord, totalSeconds / 60, totalSeconds % 60)
+                return String(format: "%@ · %d:%02d", statusWord, totalSeconds / 60, totalSeconds % 60)
             } else {
-                badgeString = statusWord
+                return statusWord
             }
         }
-        let badgeText = badgeString as NSString
+    }
+
+    private func drawStatusBadge() {
+        let isWarning = badge?.isWarning ?? false
+        let badgeText = (badge?.text ?? defaultBadgeText) as NSString
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
-            .foregroundColor: NSColor.white
+            .foregroundColor: isWarning ? NSColor.black : NSColor.white
         ]
         let textSize = badgeText.size(withAttributes: attrs)
-        let rawBadgeRect = NSRect(
+        var rawBadgeRect = NSRect(
             x: 10,
             y: bounds.height - textSize.height - 14,
             width: textSize.width + 12,
             height: textSize.height + 4
         )
+        // On a narrow card the badge would run under the top buttons, so it sits below them instead.
+        if let button = [trashButton, closeButton].compactMap({ $0 }).first(where: {
+            $0.frame.intersects(rawBadgeRect)
+        }) {
+            rawBadgeRect.origin.y = button.frame.minY - rawBadgeRect.height - 4
+        }
         let badgeRect = backingAlignedRect(rawBadgeRect, options: .alignAllEdgesNearest)
-        NSColor(calibratedWhite: 0.05, alpha: 0.78).setFill()
+        (isWarning ? Self.warningColor : NSColor(calibratedWhite: 0.05, alpha: 0.78)).setFill()
         NSBezierPath(roundedRect: badgeRect, xRadius: 6, yRadius: 6).fill()
         badgeText.draw(
             at: NSPoint(x: badgeRect.minX + 6, y: badgeRect.minY + 2),
@@ -310,6 +437,10 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         }
 
         didStartDrag = true
+        // There is no safe file or image to hand to another app.
+        if case .blocked = mediaKind { return }
+        // Mid-edit the file may still hold the pixels being covered.
+        if isEditing { return }
         let writer: any NSPasteboardWriting = (fileURL as NSURL?) ?? image
         let draggingItem = NSDraggingItem(pasteboardWriter: writer)
         draggingItem.setDraggingFrame(bounds, contents: image)

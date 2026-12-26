@@ -184,7 +184,10 @@ public final class CaptureWatcher: @unchecked Sendable {
             case .ready:
                 clearFailureCount(for: url.path)
                 if let artifact {
-                    _ = await pipeline.runVideoPipeline(artifact, destinationDirectory: destinationDir)
+                    let result = await pipeline.runVideoPipeline(artifact, destinationDirectory: destinationDir)
+                    if case .blockedUncleanRecording = result {
+                        quarantineUnreadableFile(at: url)
+                    }
                 }
                 return false
             }
@@ -203,6 +206,9 @@ public final class CaptureWatcher: @unchecked Sendable {
         )
         stateQueue.sync {
             copiedDigests[name] = outcome.digest
+        }
+        if case .blockedUncleanImage = outcome.result {
+            quarantineUnreadableFile(at: url)
         }
         return false
     }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Transforms or annotates a captured artifact before sinks run (e.g. compression, OCR, redaction).
 public protocol CapturePostProcessor: Sendable {
@@ -30,9 +31,42 @@ public protocol PreviewPresenting: Sendable {
         hoverDismissSeconds: Double,
         onTrashRequested: @escaping @Sendable (URL) -> Bool
     ) async
+
+    /// Shows a screenshot whose card can be edited through `editor`.
+    func showEditablePreview(
+        imageData: Data,
+        fileURL: URL?,
+        editor: any CaptureEditing,
+        autoDismissSeconds: Double,
+        hoverDismissSeconds: Double,
+        onTrashRequested: @escaping @Sendable (URL) -> Bool
+    ) async
+
+    /// Warns on the card opened for `editorID`. Does nothing when that card is already gone.
+    func showSensitiveTextWarning(_ kinds: [SensitiveTextKind], editorID: UUID) async
 }
 
 public extension PreviewPresenting {
+    func showEditablePreview(
+        imageData: Data,
+        fileURL: URL?,
+        editor: any CaptureEditing,
+        autoDismissSeconds: Double,
+        hoverDismissSeconds: Double,
+        onTrashRequested: @escaping @Sendable (URL) -> Bool
+    ) async {
+        await showMediaPreview(
+            imageData: imageData,
+            fileURL: fileURL,
+            mediaKind: .image,
+            autoDismissSeconds: autoDismissSeconds,
+            hoverDismissSeconds: hoverDismissSeconds,
+            onTrashRequested: onTrashRequested
+        )
+    }
+
+    func showSensitiveTextWarning(_ kinds: [SensitiveTextKind], editorID: UUID) async {}
+
     func showMediaPreview(
         imageData: Data?,
         fileURL: URL?,
@@ -60,7 +94,9 @@ public final class SnapClipPipeline: Sendable {
     private let previewPresenter: (any PreviewPresenting)?
     private let postProcessors: [any CapturePostProcessor]
     private let sinks: [any CaptureActionSink]
+    private let sensitiveContentDetector: (any SensitiveContentDetecting)?
     private let logger: any SnapClipLogging
+    private let latestCaptureID = OSAllocatedUnfairLock<UUID?>(initialState: nil)
 
     public init(
         config: SnapClipConfig,
@@ -69,6 +105,7 @@ public final class SnapClipPipeline: Sendable {
         previewPresenter: (any PreviewPresenting)? = nil,
         postProcessors: [any CapturePostProcessor] = [],
         sinks: [any CaptureActionSink] = [],
+        sensitiveContentDetector: (any SensitiveContentDetecting)? = nil,
         logger: any SnapClipLogging = StandardLogger()
     ) {
         self.config = config
@@ -77,6 +114,7 @@ public final class SnapClipPipeline: Sendable {
         self.previewPresenter = previewPresenter
         self.postProcessors = postProcessors
         self.sinks = sinks
+        self.sensitiveContentDetector = sensitiveContentDetector
         self.logger = logger
     }
 
@@ -85,12 +123,23 @@ public final class SnapClipPipeline: Sendable {
         alreadyCopiedDigest: String?,
         destinationDirectory: URL
     ) async -> (result: CaptureProcessingResult, digest: String, previewShownPath: String?) {
+        let captureID = beginCapture()
         var artifact = initialArtifact
         for processor in postProcessors {
             do {
                 artifact = try await processor.process(artifact)
             } catch {
                 logger.log("post-processor '\(processor.id)' failed for \(artifact.fileName): \(error.localizedDescription)")
+            }
+        }
+
+        if config.stripMetadata {
+            do {
+                artifact = try cleaned(artifact)
+            } catch {
+                logger.log("blocked \(initialArtifact.fileName), metadata could not be removed: \(error.localizedDescription)")
+                await showBlockedPreview()
+                return (.blockedUncleanImage(fileName: initialArtifact.fileName), initialArtifact.sha256, nil)
             }
         }
 
@@ -111,33 +160,42 @@ public final class SnapClipPipeline: Sendable {
         let finalURL: URL?
         if config.keepFile {
             do {
-                let moved = try destinationStore.moveToDestination(
-                    from: artifact.sourceURL,
-                    toDirectory: destinationDirectory
-                )
-                finalURL = moved
-                logger.log("saved screenshot to \(moved.path)")
+                let saved = try save(artifact, original: initialArtifact, to: destinationDirectory)
+                finalURL = saved
+                logger.log("saved screenshot to \(saved.path)")
             } catch {
-                logger.log("failed to move screenshot to \(destinationDirectory.path): \(error.localizedDescription)")
-                finalURL = artifact.sourceURL
+                logger.log("failed to save screenshot to \(destinationDirectory.path): \(error.localizedDescription)")
+                // The staged original still has its metadata, so it is only offered when cleaning is off.
+                finalURL = config.stripMetadata ? nil : initialArtifact.sourceURL
             }
         } else {
-            try? FileManager.default.removeItem(at: artifact.sourceURL)
+            removeStagedFile(initialArtifact.sourceURL)
             finalURL = nil
             logger.log("clipboard-only mode: removed staging file \(artifact.fileName)")
         }
 
         var shownPath: String?
         if config.showFloatingPreview, let presenter = previewPresenter {
-            await presenter.showMediaPreview(
+            let editor = CaptureEditor(
+                id: captureID,
+                artifact: artifact,
+                fileURL: finalURL,
+                includeTiff: config.includeTiffOnPasteboard,
+                pasteboardWriter: pasteboardWriter,
+                store: destinationStore,
+                isLatestCapture: { [latestCaptureID] in latestCaptureID.withLock { $0 == captureID } },
+                logger: logger
+            )
+            await presenter.showEditablePreview(
                 imageData: artifact.data,
                 fileURL: finalURL,
-                mediaKind: .image,
+                editor: editor,
                 autoDismissSeconds: config.previewAutoDismissSeconds,
                 hoverDismissSeconds: config.previewHoverDismissSeconds,
                 onTrashRequested: makeTrashHandler(kindLabel: "screenshot")
             )
-            shownPath = finalURL?.path ?? artifact.sourceURL.path
+            shownPath = finalURL?.path ?? initialArtifact.sourceURL.path
+            scanForSensitiveText(in: artifact, editor: editor, presenter: presenter)
         }
 
         for sink in sinks {
@@ -155,15 +213,117 @@ public final class SnapClipPipeline: Sendable {
         )
     }
 
-    /// Moves a finalized screen recording to `destinationDirectory`, copies its file URL to the clipboard when enabled, and shows its corner preview.
+    private func beginCapture() -> UUID {
+        let id = UUID()
+        latestCaptureID.withLock { $0 = id }
+        return id
+    }
+
+    /// Runs after the capture is copied, saved, and shown, so recognition never holds any of them up.
+    private func scanForSensitiveText(
+        in artifact: CapturedArtifact,
+        editor: CaptureEditor,
+        presenter: any PreviewPresenting
+    ) {
+        guard config.detectSensitiveText, let detector = sensitiveContentDetector else { return }
+        Task.detached(priority: .utility) { [logger] in
+            do {
+                let findings = try await detector.findings(in: artifact.data)
+                guard !findings.isEmpty else { return }
+                await editor.setFindings(findings)
+                let kinds = SensitiveTextKind.allCases.filter { kind in findings.contains { $0.kind == kind } }
+                // Only kinds and counts are logged. The text itself must never reach the log.
+                let counts = kinds.map { kind in "\(kind.rawValue) x\(findings.filter { $0.kind == kind }.count)" }
+                logger.log("sensitive text found in \(artifact.fileName): \(counts.joined(separator: ", "))")
+                await presenter.showSensitiveTextWarning(kinds, editorID: editor.id)
+            } catch {
+                logger.log("sensitive text check failed for \(artifact.fileName): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func cleaned(_ artifact: CapturedArtifact) throws -> CapturedArtifact {
+        let image = try MetadataSanitizer.sanitize(artifact.data)
+        return CapturedArtifact(
+            sourceURL: artifact.sourceURL.deletingPathExtension().appendingPathExtension(image.fileExtension),
+            data: image.data,
+            contentType: image.contentType,
+            pixelWidth: artifact.pixelWidth,
+            pixelHeight: artifact.pixelHeight,
+            capturedAt: artifact.capturedAt
+        )
+    }
+
+    /// Moves the staged file when its bytes are unchanged; otherwise writes the new bytes and then removes the staged file.
+    private func save(
+        _ artifact: CapturedArtifact,
+        original: CapturedArtifact,
+        to directory: URL
+    ) throws -> URL {
+        let fileName = config.fileNaming.fileName(
+            forOriginal: original.fileName,
+            fileExtension: artifact.sourceURL.pathExtension
+        )
+        guard config.stripMetadata || artifact.sha256 != original.sha256 else {
+            return try destinationStore.moveToDestination(
+                from: original.sourceURL,
+                toDirectory: directory,
+                fileName: fileName
+            )
+        }
+        let saved = try destinationStore.writeToDestination(artifact.data, fileName: fileName, toDirectory: directory)
+        removeStagedFile(original.sourceURL)
+        return saved
+    }
+
+    private func removeStagedFile(_ url: URL) {
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            logger.log("failed to remove staging file \(url.lastPathComponent): \(error.localizedDescription)")
+        }
+    }
+
+    private func showBlockedPreview() async {
+        guard config.showFloatingPreview, let presenter = previewPresenter else { return }
+        await presenter.showMediaPreview(
+            imageData: nil,
+            fileURL: nil,
+            mediaKind: .blocked,
+            autoDismissSeconds: config.previewAutoDismissSeconds,
+            hoverDismissSeconds: config.previewHoverDismissSeconds,
+            onTrashRequested: { _ in false }
+        )
+    }
+
+    /// Cleans a finalized screen recording, moves it to `destinationDirectory`, copies its file URL to the clipboard when enabled, and shows its corner preview.
     public func runVideoPipeline(
         _ artifact: CapturedVideoArtifact,
         destinationDirectory: URL
     ) async -> CaptureProcessingResult {
+        _ = beginCapture()
+        if config.stripMetadata {
+            do {
+                try MovieMetadataCleaner.clean(artifact.sourceURL)
+            } catch {
+                logger.log("blocked \(artifact.fileName), metadata could not be removed: \(error.localizedDescription)")
+                await showBlockedPreview()
+                return .blockedUncleanRecording(fileName: artifact.fileName)
+            }
+        }
+
         // Screen recordings are always persisted to disk because clipboard file-URL paste references the saved file.
         let moved: URL
         do {
-            moved = try destinationStore.moveToDestination(from: artifact.sourceURL, toDirectory: destinationDirectory)
+            moved = try destinationStore.moveToDestination(
+                from: artifact.sourceURL,
+                toDirectory: destinationDirectory,
+                fileName: config.fileNaming.fileName(
+                    forOriginal: artifact.fileName,
+                    fileExtension: artifact.fileExtension,
+                    neutralPrefix: "video"
+                )
+            )
             logger.log("saved screen recording to \(moved.path)")
         } catch {
             logger.log("failed to move screen recording \(artifact.fileName): \(error.localizedDescription)")

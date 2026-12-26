@@ -267,6 +267,18 @@ public struct SystemDefaultsManager: Sendable {
         return try PropertyListSerialization.data(fromPropertyList: plistDict, format: .xml, options: 0)
     }
 
+    private func metadataCheck(config: SnapClipConfig) -> DiagnosticCheck {
+        guard config.stripMetadata else {
+            return DiagnosticCheck(name: "metadata_clean", ok: true, detail: "off (stripMetadata is false)")
+        }
+        let passed = MetadataSanitizer.selfTest()
+        return DiagnosticCheck(
+            name: "metadata_clean",
+            ok: passed,
+            detail: passed ? "test image cleaned" : "test image still had metadata after cleaning"
+        )
+    }
+
     /// Runs health checks across staging/destination paths, `com.apple.screencapture` defaults, and LaunchAgent status.
     public func buildDoctorReport(
         config: SnapClipConfig,
@@ -341,7 +353,8 @@ public struct SystemDefaultsManager: Sendable {
                 name: "staging_backlog",
                 ok: stuckCount == 0,
                 detail: stuckCount == 0 ? "0 pending files" : "\(stuckCount) file(s) waiting in staging"
-            )
+            ),
+            metadataCheck(config: config)
         ]
 
         if let conflictLabel = conflictingAgentLabel, !conflictLabel.isEmpty {

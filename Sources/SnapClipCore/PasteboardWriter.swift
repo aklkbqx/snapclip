@@ -35,7 +35,8 @@ public enum PasteboardImageEncoder {
         if contentType == .png {
             pngData = data
         } else {
-            pngData = transcodeToPNG(data)
+            // ImageIO adds its own EXIF block when it writes PNG.
+            pngData = transcodeToPNG(data).map { (try? MetadataSanitizer.sanitize($0).data) ?? $0 }
         }
         guard let validPNG = pngData else { return nil }
 

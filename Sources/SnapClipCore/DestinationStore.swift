@@ -55,10 +55,16 @@ public struct DestinationStore: Sendable {
     }
 
     /// Moves a staged file to `directory` safely, including cross-volume atomic fallback.
-    public func moveToDestination(from sourceURL: URL, toDirectory directory: URL) throws -> URL {
+    ///
+    /// `fileName` renames the file as it moves; the staged name is kept when it is nil.
+    public func moveToDestination(
+        from sourceURL: URL,
+        toDirectory directory: URL,
+        fileName: String? = nil
+    ) throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        let destURL = uniqueDestinationURL(for: sourceURL.lastPathComponent, in: directory)
+        let destURL = uniqueDestinationURL(for: fileName ?? sourceURL.lastPathComponent, in: directory)
         do {
             try fm.moveItem(at: sourceURL, to: destURL)
             return destURL
@@ -74,6 +80,40 @@ public struct DestinationStore: Sendable {
                 try? fm.removeItem(at: tempURL)
                 throw error
             }
+        }
+    }
+
+    /// Writes `data` as a new file, so it carries none of the extended attributes macOS put on the staged capture.
+    public func writeToDestination(_ data: Data, fileName: String, toDirectory directory: URL) throws -> URL {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let tempURL = directory.appendingPathComponent(".snapclip-tmp-\(UUID().uuidString)")
+        do {
+            try data.write(to: tempURL)
+            let destURL = uniqueDestinationURL(for: fileName, in: directory)
+            try fm.moveItem(at: tempURL, to: destURL)
+            return destURL
+        } catch {
+            try? fm.removeItem(at: tempURL)
+            throw error
+        }
+    }
+
+    /// Atomically replaces the bytes of an existing file and keeps its permissions.
+    public func overwrite(_ url: URL, with data: Data) throws {
+        let fm = FileManager.default
+        let permissions = try fm.attributesOfItem(atPath: url.path)[.posixPermissions]
+        let tempURL = url.deletingLastPathComponent().appendingPathComponent(".snapclip-tmp-\(UUID().uuidString)")
+        do {
+            try data.write(to: tempURL)
+            if let permissions { try fm.setAttributes([.posixPermissions: permissions], ofItemAtPath: tempURL.path) }
+            // rename(2) swaps the file atomically; FileManager.replaceItemAt would carry the old extended attributes over.
+            guard rename(tempURL.path, url.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } catch {
+            try? fm.removeItem(at: tempURL)
+            throw error
         }
     }
 

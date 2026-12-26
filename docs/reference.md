@@ -7,7 +7,8 @@
 | `snapclip install [--no-load] [--migrate-agent <label>]` | Back up `screencapture` settings, point them at the staging folder, and load the `LaunchAgent` |
 | `snapclip uninstall` | Unload the `LaunchAgent` and restore the backed-up `screencapture` settings |
 | `snapclip status [--json]` | Print agent health, how many captures are waiting, and the destination folder |
-| `snapclip doctor [--json] [--conflict-agent <label>]` | Check the binary, folders, `screencapture` settings, and `launchd` state |
+| `snapclip doctor [--json] [--conflict-agent <label>]` | Check the binary, folders, `screencapture` settings, `launchd` state, and metadata cleaning |
+| `snapclip clean <image>... [--output <dir>] [--in-place] [--json]` | Save copies without metadata next to the originals, or in `--output`. `--in-place` replaces the originals. Exits with 1 if any image fails; the others are still cleaned |
 | `snapclip config [show\|init\|path]` | Print the active config, write the defaults to a file, or print the file path |
 | `snapclip donate [github] [--open] [--json]` | Print the GitHub Sponsors URL, or open it in your browser |
 | `snapclip version` | Print the installed version |
@@ -31,6 +32,8 @@ Every key is optional; omitted keys use these defaults:
 {
   "copyScreenRecordingsToClipboard": true,
   "destinationDirectory": "~/Desktop",
+  "detectSensitiveText": true,
+  "fileNaming": "neutral",
   "includeTiffOnPasteboard": true,
   "keepFile": true,
   "logPath": "~/Library/Logs/snapclip.log",
@@ -40,6 +43,7 @@ Every key is optional; omitted keys use these defaults:
   "showFloatingPreview": true,
   "stagingDirectory": "~/.local/state/snapclip/staging",
   "stateDirectory": "~/.local/state/snapclip",
+  "stripMetadata": true,
   "watchScreenRecordings": true
 }
 ```
@@ -48,6 +52,9 @@ Every key is optional; omitted keys use these defaults:
 | --- | --- |
 | `destinationDirectory` | Where finished screenshots are saved |
 | `keepFile` | `false` copies to the clipboard only and removes the file (same as `snapclip run --clipboard-only`) |
+| `stripMetadata` | Remove metadata from screenshots and screen recordings before they are copied or saved. HEIC, TIFF, and WebP images become PNG |
+| `fileNaming` | `"neutral"` saves captures under a random name such as `image-7f3a9c2e.png` or `video-7f3a9c2e.mov`; `"original"` keeps the macOS name. With `"original"`, `snapclip clean` names copies `<name>-clean` |
+| `detectSensitiveText` | Look for passwords, keys, email addresses, card numbers, and phone numbers in each screenshot, on this Mac, and warn on the preview card. Needs `showFloatingPreview` |
 | `showFloatingPreview` | Show the corner preview card |
 | `previewAutoDismissSeconds` / `previewHoverDismissSeconds` | How long the card stays, and how long after the pointer leaves it (minimum 0.5) |
 | `includeTiffOnPasteboard` | Also put a TIFF copy on the clipboard next to the PNG |
