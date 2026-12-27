@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-28)
 
 - Add a Cover button to every screenshot card. Drag boxes over anything you want to hide; they become solid black in both the clipboard and the saved file.
 - Warn about Thai national ID numbers, Thai bank account numbers, and passwords labelled in Thai. Recognition now makes a second pass for Thai text, so the warning takes a little longer to appear.

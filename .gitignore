@@ -9,3 +9,4 @@ promo/
 *.swp
 *~
 site/
+/deploy.yaml
