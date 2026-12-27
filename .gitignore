@@ -1,12 +1,51 @@
+# SwiftPM, Xcode and distribution artifacts
 .build/
 .build-universal/
 .swiftpm/
 dist/
-promo/
-.serena/
 *.xcodeproj
+*.xcuserstate
+xcuserdata/
+DerivedData/
+
+# Local settings and signing material
 .DS_Store
 *.swp
 *~
-site/
+.env
+.env.*
+!.env.example
+*.p8
+*.p12
+*.mobileprovision
+.idea/
+.vscode/
+.ignore
+
+# Workspace instructions and tool state
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+GROK.md
+.agents/
+.cursorrules
+.windsurfrules
+.aider*
+.claude/
+.codex/
+.cursor/
+.gemini/
+.serena/
+.windsurf/
+.task-brain
+graft/
+/.impeccable.md
+/.superpowers/
+/.worktrees/
+
+# Local operations and publishing
+/.fleet.json
 /deploy.yaml
+/site/
+/promo/
+/docs/community-launch-plan.md

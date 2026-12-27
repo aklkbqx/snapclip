@@ -16,29 +16,42 @@ make build
 ./dist/snapclip donate --json >/dev/null
 
 python3 - <<'PY'
-import pathlib, re, sys
+import os
+import pathlib
+import re
+import subprocess
+import sys
 
-root = pathlib.Path(".")
+root = pathlib.Path.cwd()
 errors = []
 
-skip_dirs = {".build", ".build-universal", ".git", ".swiftpm", "dist", "site", "promo"}
-files = [
-    p for p in sorted(root.rglob("*"))
-    if p.is_file()
-    and not any(part in skip_dirs for part in p.parts)
-    and p.suffix in {".md", ".swift", ".sh"}
-]
+def git_paths(*flags):
+    data = subprocess.check_output(["git", "ls-files", "-z", *flags])
+    return [pathlib.Path(os.fsdecode(name)) for name in data.split(b"\0") if name]
 
-private_home_re = re.compile(r"/Users/[^/]+")
-private_handle_re = re.compile(r"akalak" + r"(?:kruaboon)?", re.IGNORECASE)
+if (root / ".git").exists():
+    # Use only repository rules here, independent of each contributor's global ignores.
+    for path in git_paths("--cached", "--ignored", "--exclude-per-directory=.gitignore"):
+        errors.append(f"{path}: tracked despite .gitignore")
+    files = git_paths("--cached", "--others", "--exclude-standard")
+else:
+    # Source archives do not contain a Git index.
+    files = list(root.glob("*.md"))
+    for folder in ("Sources", "Tests", "docs", "scripts"):
+        files.extend((root / folder).rglob("*"))
+
+private_home_re = re.compile(r"/(?:Users|Volumes)/[^/\s]+")
+license_text = (root / "LICENSE").read_text(encoding="utf-8")
+author = re.search(r"Copyright \(c\) \d{4} (\w+) (\w+) \(", license_text)
+private_names = {author[1].lower(), "".join(author.groups()).lower()} if author else set()
 
 for path in files:
-    if path.name == "verify.sh":
+    if path.suffix not in {".md", ".swift", ".sh"} or path.is_symlink() or not path.is_file():
         continue
     content = path.read_text(encoding="utf-8")
     if private_home_re.search(content):
-        errors.append(f"{path}: contains hardcoded /Users/<name> path")
-    if private_handle_re.search(content):
+        errors.append(f"{path}: contains a machine-specific path")
+    if any(name in content.lower() for name in private_names):
         errors.append(f"{path}: contains personal identifier outside public handle")
 
 if errors:
