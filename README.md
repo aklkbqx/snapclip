@@ -19,10 +19,10 @@ With stock macOS, `Cmd+Shift+4` saves a file but does not copy it, and the file 
 - **Copied at once.** Press `Cmd+Shift+3`, `4`, or `5`, then paste with `Cmd+V`.
 - **Saved at once.** The file lands on your Desktop with no 5-second wait.
 - **No hidden details.** Screenshots are cleaned of metadata before they are copied or saved, and get a neutral name such as `image-7f3a9c2e.png` with no date or time.
-- **Warns about secrets.** If a screenshot seems to show a password, key, email address, card number, or phone number, the card offers to cover it. The check runs on your Mac.
+- **Warns about secrets.** If a screenshot seems to show a password, key, email address, card number, phone number, Thai ID number, or Thai bank account number, the card offers to cover it. The check runs on your Mac.
 - **No permissions.** macOS still takes the screenshot, so SnapClip needs no Screen Recording or Accessibility access.
 
-A small preview card shows up in the corner without taking focus. Drag it into another app, click to open it in Preview, or hover for Trash, Close, and a button that adds a presentation frame.
+A small preview card shows up in the corner without taking focus. Drag it into another app, click to open it in Preview, or hover for Trash, Close, a button that covers areas you choose with solid black boxes, and a button that adds a presentation frame.
 
 ## Install
 
@@ -58,16 +58,17 @@ The two most common changes go in `~/.config/snapclip/config.json`:
 - `keepFile`: set to `false` to copy to the clipboard only and keep no file.
 
 - `fileNaming`: set to `"original"` to keep the macOS name, such as `Screenshot 2026-12-25 at 10.30.00.png`.
+- `clipboardOnThisMacOnly`: set to `true` so copies are not shared with your iPhone, iPad, or other Macs through Universal Clipboard.
 
 All options and commands: [docs/reference.md](docs/reference.md).
 
-## Clean images you already have
+## Clean images and videos you already have
 
 ```sh
-snapclip clean photo.jpg old-screenshot.png
+snapclip clean photo.jpg old-screenshot.png recording.mov
 ```
 
-This saves cleaned copies next to the originals. Add `--in-place` to replace the originals instead.
+This saves cleaned copies next to the originals. Add `--in-place` to change the originals instead. Some videos, such as those with extra location or motion tracks from a phone, are refused rather than partly cleaned.
 
 ## FAQ
 

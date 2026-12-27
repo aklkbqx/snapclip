@@ -62,18 +62,20 @@ struct PasteboardWriterTests {
         #expect(cache["c"] == "3")
     }
 
-    @Test("Writes file URL to an isolated pasteboard for video clipboard paste")
-    func writesFileURLToIsolatedPasteboard() async throws {
+    @Test("Writes file URL to an isolated pasteboard for video clipboard paste", arguments: [false, true])
+    func writesFileURLToIsolatedPasteboard(thisMacOnly: Bool) async throws {
         let dir = try TestFixtures.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let mov = dir.appendingPathComponent("Screen Recording.mov")
         try await TestFixtures.makeValidMOVFile(at: mov, durationSeconds: 0.2)
 
+        let options = SystemPasteboardWriter(thisMacOnly: thisMacOnly).options
+        #expect(options == (thisMacOnly ? .currentHostOnly : []))
         let (wrote, readPaths) = await MainActor.run {
             let pb = NSPasteboard.withUniqueName()
             defer { pb.releaseGlobally() }
-            let ok = SystemPasteboardWriter.writeFileURL(mov, to: pb)
+            let ok = SystemPasteboardWriter.write(mov as NSURL, to: pb, options: options)
             let objs = pb.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
             return (ok, objs.map { $0.standardizedFileURL.path })
         }

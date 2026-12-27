@@ -1,21 +1,21 @@
 import Foundation
 
-public enum ImageCleanerError: LocalizedError, Equatable {
-    case notAnImage(String)
+public enum MediaCleanerError: LocalizedError, Equatable {
+    case unsupportedType(String)
     case formatWouldChange(from: String, to: String)
 
     public var errorDescription: String? {
         switch self {
-        case .notAnImage(let name):
-            "\(name) is not a supported image"
+        case .unsupportedType(let name):
+            "\(name) is not a supported image or video"
         case .formatWouldChange(let from, let to):
             "Cleaning turns .\(from) into .\(to), which cannot replace the original. Run without --in-place to get a copy"
         }
     }
 }
 
-/// Cleans image files that already exist on disk.
-public struct ImageCleaner: Sendable {
+/// Cleans image and video files that already exist on disk.
+public struct MediaCleaner: Sendable {
     public enum Placement: Equatable, Sendable {
         case besideOriginal
         case directory(URL)
@@ -28,12 +28,15 @@ public struct ImageCleaner: Sendable {
         self.store = store
     }
 
-    /// Writes a cleaned image and returns its location. The original changes only with `.inPlace`.
+    /// Writes a cleaned file and returns its location. The original changes only with `.inPlace`.
     public func clean(_ input: URL, placement: Placement, naming: FileNaming) throws -> URL {
-        // Follow symlinks so an in-place clean replaces the image and not the link.
+        // Follow symlinks so an in-place clean changes the file and not the link.
         let original = input.resolvingSymlinksInPath()
-        guard SupportedMedia.isImage(extension: original.pathExtension.lowercased()) else {
-            throw ImageCleanerError.notAnImage(input.lastPathComponent)
+        if SupportedMedia.isVideo(extension: original.pathExtension) {
+            return try cleanMovie(original, input: input, placement: placement, naming: naming)
+        }
+        guard SupportedMedia.isImage(extension: original.pathExtension) else {
+            throw MediaCleanerError.unsupportedType(input.lastPathComponent)
         }
         let image = try MetadataSanitizer.sanitize(Data(contentsOf: original))
 
@@ -45,6 +48,25 @@ public struct ImageCleaner: Sendable {
         case .inPlace:
             try replace(original, with: image)
             return original
+        }
+    }
+
+    private func cleanMovie(_ original: URL, input: URL, placement: Placement, naming: FileNaming) throws -> URL {
+        let directory: URL
+        switch placement {
+        case .inPlace:
+            try MovieMetadataCleaner.clean(original)
+            return original
+        case .besideOriginal: directory = input.deletingLastPathComponent()
+        case .directory(let chosen): directory = chosen
+        }
+        let stem = input.deletingPathExtension().lastPathComponent
+        let fileExtension = original.pathExtension.lowercased()
+        let name = naming.fileName(
+            forOriginal: "\(stem)-clean.\(fileExtension)", fileExtension: fileExtension, neutralPrefix: "video"
+        )
+        return try store.copyToDestination(original, fileName: name, toDirectory: directory) { copy in
+            try MovieMetadataCleaner.clean(copy)
         }
     }
 
@@ -63,7 +85,7 @@ public struct ImageCleaner: Sendable {
         let currentExtension = original.pathExtension.lowercased()
         let normalized = currentExtension == "jpeg" ? "jpg" : currentExtension
         guard normalized == image.fileExtension else {
-            throw ImageCleanerError.formatWouldChange(from: currentExtension, to: image.fileExtension)
+            throw MediaCleanerError.formatWouldChange(from: currentExtension, to: image.fileExtension)
         }
         try store.overwrite(original, with: image.data)
     }

@@ -51,20 +51,34 @@ What cleaning does not cover:
 - Technical details a player needs, such as the picture size, frame rate, and codec of a recording.
 - The file's creation date on your own disk.
 
+`snapclip clean` treats existing files the same way. A cleaned copy of a video gets new file dates. `--in-place` changes the file itself, so its creation date on your disk stays. Videos with a kind of track SnapClip does not know, such as the location or motion data some phones add, are refused and left unchanged.
+
 `snapclip doctor` cleans a small test image (`metadata_clean`) to confirm this still works on your macOS version.
 
 ## Sensitive text warning
 
-After a screenshot is copied, saved, and shown, SnapClip reads its text with Apple's Vision framework on your Mac. If it finds something that looks like a password, key, email address, card number, or phone number, the card shows `Sensitive` and a Redact button. Redact paints solid black boxes into the picture and replaces both the clipboard and the saved file, so the covered text is not in either one.
+After a screenshot is copied, saved, and shown, SnapClip reads its text with Apple's Vision framework on your Mac. If it finds something that looks like a password, key, email address, card number, phone number, Thai national ID number, or Thai bank account number, the card shows `Sensitive` and a Redact button. Redact paints solid black boxes into the picture and replaces both the clipboard and the saved file, so the covered text is not in either one.
 
 SnapClip logs only what kind of text it found and how many times, never the text itself. Set `detectSensitiveText` to `false` to turn this off.
 
 What the warning does not cover:
 
-- The first version is already on the clipboard when the warning appears. A clipboard manager or a synced clipboard may have kept it.
+- The first version is already on the clipboard when the warning appears. A clipboard manager or a synced clipboard may have kept it. Set `clipboardOnThisMacOnly` to `true` to keep copies off your other Apple devices; it does not stop clipboard history apps on this Mac.
 - Recognition can miss text, especially small or stylized text. Check the picture before you share it.
-- It reads Latin letters and digits, not Thai text or Thai national ID numbers. Screen recordings are not checked.
+- It reads English and Thai. Thai ID and account numbers written without dashes or spaces are found only next to a label such as `เลขบัตรประชาชน` or `เลขบัญชี`, because order numbers and timestamps look the same.
+- Screen recordings are not checked.
 - After SnapClip starts, macOS can take up to a minute to load the recognition model. A card that closes before then shows no warning.
+
+## Cover areas by hand
+
+Every screenshot card has a Cover button, whether or not a warning appeared. It opens the screenshot in a larger window. Drag a box over each thing you want to hide, then press Cover (Return). Undo (⌘Z) removes the last box, and Cancel (Esc) closes the window without changing anything.
+
+The boxes are painted solid black into the picture, which then replaces both the clipboard and the saved file. Nothing outside the boxes changes, and adding or removing the frame later does not bring the covered parts back. The card stays open while you choose.
+
+- The first version is already on the clipboard while you choose, so paste only after the card shows `Covered`.
+- If you take another screenshot in the meantime, the clipboard keeps the newer one, and only the saved file is covered.
+- If the saved file was moved, edited, or locked, it is left alone and SnapClip says so.
+- Very tall screenshots are shown small, because the window has no zoom.
 
 ## Presentation frame
 

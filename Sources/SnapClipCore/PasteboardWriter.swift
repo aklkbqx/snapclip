@@ -74,7 +74,12 @@ public enum PasteboardImageEncoder {
 
 /// Writes screenshot images atomically onto `NSPasteboard.general`.
 public final class SystemPasteboardWriter: PasteboardWriting {
-    public init() {}
+    let options: NSPasteboard.ContentsOptions
+
+    /// With `thisMacOnly`, macOS does not offer the contents to the user's other devices.
+    public init(thisMacOnly: Bool = false) {
+        options = thisMacOnly ? .currentHostOnly : []
+    }
 
     public func writeImage(data: Data, contentType: UTType, includeTiff: Bool) async -> Bool {
         guard let payload = PasteboardImageEncoder.encode(
@@ -86,28 +91,28 @@ public final class SystemPasteboardWriter: PasteboardWriting {
         }
 
         return await MainActor.run {
-            let pb = NSPasteboard.general
             let item = NSPasteboardItem()
             var wrote = item.setData(payload.pngData, forType: .png)
             if let tiffData = payload.tiffData {
                 wrote = item.setData(tiffData, forType: .tiff) || wrote
             }
             guard wrote else { return false }
-            pb.clearContents()
-            return pb.writeObjects([item])
+            return Self.write(item, to: .general, options: options)
         }
     }
 
     public func writeFileURL(_ url: URL) async -> Bool {
         guard FileManager.default.fileExists(atPath: url.path) else { return false }
         return await MainActor.run {
-            Self.writeFileURL(url, to: .general)
+            Self.write(url as NSURL, to: .general, options: options)
         }
     }
 
     @MainActor
-    static func writeFileURL(_ url: URL, to pasteboard: NSPasteboard) -> Bool {
-        pasteboard.clearContents()
-        return pasteboard.writeObjects([url as NSURL])
+    static func write(
+        _ object: any NSPasteboardWriting, to pasteboard: NSPasteboard, options: NSPasteboard.ContentsOptions
+    ) -> Bool {
+        pasteboard.prepareForNewContents(with: options)
+        return pasteboard.writeObjects([object])
     }
 }

@@ -16,6 +16,14 @@ public struct CaptureEdit: Sendable {
     public let fileURL: URL?
     public let clipboardUpdated: Bool
     public let fileUpdate: FileUpdate
+    /// Sensitive text was found and is still readable after this edit.
+    public let sensitiveTextRemains: Bool
+}
+
+public enum CaptureEditError: LocalizedError, Equatable {
+    case nothingToCover
+
+    public var errorDescription: String? { "No area of the image was chosen." }
 }
 
 /// Edits offered on the preview card for one capture.
@@ -23,6 +31,10 @@ public protocol CaptureEditing: Sendable {
     var id: UUID { get }
     /// Covers the sensitive text found so far with solid boxes.
     func redact() async throws -> CaptureEdit
+    /// The capture without its frame, upright, to choose areas on.
+    func imageToCover() async throws -> CGImage
+    /// Covers the chosen areas with solid boxes. Regions are fractions of `imageToCover()`, measured from the bottom left.
+    func cover(_ regions: [CGRect]) async throws -> CaptureEdit
     /// Adds or removes the presentation frame.
     func setFramed(_ framed: Bool) async throws -> CaptureEdit
 }
@@ -51,6 +63,7 @@ actor CaptureEditor: CaptureEditing {
     private var base: Picture
     private var isFramed = false
     private var findings: [SensitiveFinding] = []
+    private var coveredRegions: [CGRect] = []
     private var fileURL: URL?
     private var savedDigest: String
 
@@ -81,16 +94,43 @@ actor CaptureEditor: CaptureEditing {
         self.logger = logger
     }
 
-    func setFindings(_ findings: [SensitiveFinding]) {
-        self.findings = findings
+    /// Keeps the findings that are still readable and returns them. Recognition can finish after an area was covered by hand.
+    func setFindings(_ findings: [SensitiveFinding]) -> [SensitiveFinding] {
+        self.findings = Self.readable(findings, outside: coveredRegions)
+        return self.findings
     }
 
     func redact() async throws -> CaptureEdit {
-        // Replacing the base drops the unredacted pixels, so removing the frame later cannot bring them back.
-        let redacted = Picture(try ImageRedactor.redact(base.data, regions: findings.map(\.bounds)))
-        let output = isFramed ? Picture(try PresentationFrame.render(redacted.data)) : redacted
-        base = redacted
+        let covered = Picture(try ImageRedactor.redact(base.data, regions: findings.map(\.bounds)))
+        let output = try framedIfNeeded(covered)
+        // Replacing the base drops the uncovered pixels, so removing the frame later cannot bring them back.
+        base = covered
+        findings = []
         return await publish(output, action: "redacted")
+    }
+
+    func imageToCover() throws -> CGImage {
+        try MetadataSanitizer.uprightImage(in: base.data)
+    }
+
+    func cover(_ regions: [CGRect]) async throws -> CaptureEdit {
+        let regions = regions.map { $0.intersection(CGRect(x: 0, y: 0, width: 1, height: 1)) }.filter { !$0.isEmpty }
+        guard !regions.isEmpty else { throw CaptureEditError.nothingToCover }
+        let covered = Picture(try ImageRedactor.redact(base.data, regions: regions, growing: false))
+        let output = try framedIfNeeded(covered)
+        base = covered
+        coveredRegions += regions
+        findings = Self.readable(findings, outside: coveredRegions)
+        return await publish(output, action: "covered areas of")
+    }
+
+    private func framedIfNeeded(_ picture: Picture) throws -> Picture {
+        isFramed ? Picture(try PresentationFrame.render(picture.data)) : picture
+    }
+
+    /// A finding counts as covered only when one box hides all of it.
+    private static func readable(_ findings: [SensitiveFinding], outside regions: [CGRect]) -> [SensitiveFinding] {
+        findings.filter { finding in !regions.contains { $0.contains(finding.bounds) } }
     }
 
     func setFramed(_ framed: Bool) async throws -> CaptureEdit {
@@ -115,7 +155,8 @@ actor CaptureEditor: CaptureEditing {
             imageData: picture.data,
             fileURL: fileURL,
             clipboardUpdated: clipboardUpdated,
-            fileUpdate: fileUpdate
+            fileUpdate: fileUpdate,
+            sensitiveTextRemains: !findings.isEmpty
         )
     }
 

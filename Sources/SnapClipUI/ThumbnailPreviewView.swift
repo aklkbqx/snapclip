@@ -12,6 +12,7 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
     private let onDismiss: () -> Void
     private let onTrash: (() -> Void)?
     private let onRedact: (() -> Void)?
+    private let onCover: (() -> Void)?
     private let onFrameChange: ((Bool) -> Void)?
     private let onHoverChange: (Bool) -> Void
 
@@ -22,13 +23,14 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
     private var closeButton: NSButton?
     private var trashButton: NSButton?
     private var redactButton: NSButton?
+    private var coverButton: NSButton?
     private var frameButton: NSButton?
     private var isFramed = false
     private var isEditing = false
     private var badge: (text: String, isWarning: Bool)?
 
     private var actionButtons: [NSButton] {
-        [closeButton, trashButton, redactButton, frameButton].compactMap { $0 }
+        [closeButton, trashButton, redactButton, coverButton, frameButton].compactMap { $0 }
     }
 
     init(
@@ -40,6 +42,7 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         onDismiss: @escaping () -> Void,
         onTrash: (() -> Void)?,
         onRedact: (() -> Void)? = nil,
+        onCover: (() -> Void)? = nil,
         onFrameChange: ((Bool) -> Void)? = nil,
         onHoverChange: @escaping (Bool) -> Void
     ) {
@@ -50,6 +53,7 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         self.onDismiss = onDismiss
         self.onTrash = onTrash
         self.onRedact = onRedact
+        self.onCover = onCover
         self.onFrameChange = onFrameChange
         self.onHoverChange = onHoverChange
         super.init(frame: frame)
@@ -132,6 +136,19 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
             addSubview(button)
             frameButton = button
         }
+        if onCover != nil {
+            let button = makeActionButton(
+                symbolName: "rectangle.dashed",
+                accessibilityLabel: "Choose areas to cover",
+                action: #selector(handleCoverPressed)
+            )
+            button.frame = NSRect(
+                x: closeBtn.frame.minX - buttonSize - 6, y: padding, width: buttonSize, height: buttonSize
+            )
+            button.autoresizingMask = [.minXMargin, .maxYMargin]
+            addSubview(button)
+            coverButton = button
+        }
     }
 
     /// Replaces the badge and offers a redact button that stays visible without hovering.
@@ -146,7 +163,7 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
             action: #selector(handleRedactPressed)
         )
         button.frame = NSRect(
-            x: bounds.width - buttonSize * 2 - padding - 6,
+            x: bounds.width - buttonSize * 3 - padding - 12,
             y: padding,
             width: buttonSize,
             height: buttonSize
@@ -176,7 +193,8 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
             let label = framed ? "Remove presentation frame" : "Add presentation frame"
             frameButton?.toolTip = label
             frameButton?.setAccessibilityLabel(label)
-        } else {
+        }
+        if !edit.sensitiveTextRemains {
             redactButton?.removeFromSuperview()
             redactButton = nil
         }
@@ -189,7 +207,7 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
             setBadge("Not copied", isWarning: true)
             toolTip = "The clipboard could not be updated."
         } else if redactButton != nil {
-            // Framing does not hide anything, so the warning stays.
+            // Framing hides nothing, and boxes drawn by hand can miss some of it, so the warning stays.
             setBadge("Sensitive", isWarning: true)
         } else {
             setBadge(done, isWarning: false)
@@ -247,6 +265,10 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
 
     @objc private func handleRedactPressed() {
         onRedact?()
+    }
+
+    @objc private func handleCoverPressed() {
+        onCover?()
     }
 
     @objc private func handleFramePressed() {

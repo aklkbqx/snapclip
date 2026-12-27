@@ -228,9 +228,8 @@ public final class SnapClipPipeline: Sendable {
         guard config.detectSensitiveText, let detector = sensitiveContentDetector else { return }
         Task.detached(priority: .utility) { [logger] in
             do {
-                let findings = try await detector.findings(in: artifact.data)
+                let findings = await editor.setFindings(try await detector.findings(in: artifact.data))
                 guard !findings.isEmpty else { return }
-                await editor.setFindings(findings)
                 let kinds = SensitiveTextKind.allCases.filter { kind in findings.contains { $0.kind == kind } }
                 // Only kinds and counts are logged. The text itself must never reach the log.
                 let counts = kinds.map { kind in "\(kind.rawValue) x\(findings.filter { $0.kind == kind }.count)" }

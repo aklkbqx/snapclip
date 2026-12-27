@@ -5,7 +5,7 @@ import SnapClipCore
 import SnapClipUI
 
 enum SnapClipVersion {
-    static let current = "0.4.0"
+    static let current = "0.5.0"
 }
 
 @main
@@ -89,7 +89,7 @@ struct SnapClipCLI {
             detector?.preload()
             let pipeline = SnapClipPipeline(
                 config: config,
-                pasteboardWriter: SystemPasteboardWriter(),
+                pasteboardWriter: SystemPasteboardWriter(thisMacOnly: config.clipboardOnThisMacOnly),
                 previewPresenter: config.showFloatingPreview ? previewController : nil,
                 sensitiveContentDetector: detector
             )
@@ -288,7 +288,7 @@ struct SnapClipCLI {
 
     private static func runClean(args: [String]) throws {
         var inputs: [String] = []
-        var placement = ImageCleaner.Placement.besideOriginal
+        var placement = MediaCleaner.Placement.besideOriginal
         var jsonOutput = false
         var onlyPaths = false
         var idx = 0
@@ -320,11 +320,11 @@ struct SnapClipCLI {
             idx += 1
         }
         guard !inputs.isEmpty else {
-            throw CLIError.invalidArgument("Usage: snapclip clean <image>... [--output <dir>] [--in-place] [--json]")
+            throw CLIError.invalidArgument("Usage: snapclip clean <file>... [--output <dir>] [--in-place] [--json]")
         }
 
         let naming = try SnapClipConfig.load().fileNaming
-        let cleaner = ImageCleaner()
+        let cleaner = MediaCleaner()
         let results = inputs.map { input in
             do {
                 let output = try cleaner.clean(URL(fileURLWithPath: input), placement: placement, naming: naming)
@@ -520,8 +520,8 @@ struct SnapClipCLI {
               Run diagnostics and exit non-zero on issues
           config [show|init|path]
               Inspect or initialize ~/.config/snapclip/config.json
-          clean <image>... [--output <dir>] [--in-place] [--json]
-              Save copies without metadata; --in-place replaces the originals
+          clean <file>... [--output <dir>] [--in-place] [--json]
+              Save copies of images and mov/mp4 videos without metadata; --in-place replaces the originals
           donate [github] [--open] [--json]
               Show or open the GitHub Sponsors support link
           version

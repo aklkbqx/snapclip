@@ -108,6 +108,64 @@ struct MovieMetadataCleanerTests {
         }
     }
 
+    @Test("A cleaned copy leaves the original alone and does not keep its dates", arguments: ["mov", "MP4"])
+    func cleansCopy(fileExtension: String) async throws {
+        try await withRecording { root, recording in
+            let fm = FileManager.default
+            let movie = root.appendingPathComponent("trip.\(fileExtension)")
+            try fm.moveItem(at: recording, to: movie)
+            let recorded = Date(timeIntervalSince1970: 1_600_000_000)
+            // A locked, read-only original must still give a usable copy.
+            try fm.setAttributes([.creationDate: recorded, .modificationDate: recorded, .posixPermissions: 0o444],
+                                 ofItemAtPath: movie.path)
+            try fm.setAttributes([.immutable: true], ofItemAtPath: movie.path)
+            defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: movie.path) }
+            let original = try Data(contentsOf: movie)
+            let originalSamples = try await samples(movie)
+
+            let beside = try MediaCleaner().clean(movie, placement: .besideOriginal, naming: .original)
+            #expect(beside.lastPathComponent == "trip-clean.\(fileExtension.lowercased())")
+            let folder = root.appendingPathComponent("out")
+            let neutral = try MediaCleaner().clean(movie, placement: .directory(folder), naming: .neutral)
+            #expect(neutral.lastPathComponent.hasPrefix("video-"))
+
+            #expect(try Data(contentsOf: movie) == original)
+            for copy in [beside, neutral] {
+                #expect(try Data(contentsOf: copy).range(of: Data(Self.author.utf8)) == nil)
+                #expect(try await samples(copy) == originalSamples)
+                let dates = try copy.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+                #expect(try #require(dates.creationDate) > recorded.addingTimeInterval(60))
+                #expect(try #require(dates.contentModificationDate) > recorded.addingTimeInterval(60))
+            }
+        }
+    }
+
+    @Test("In-place cleaning changes the video itself")
+    func cleansInPlace() async throws {
+        try await withRecording { root, movie in
+            let output = try MediaCleaner().clean(movie, placement: .inPlace, naming: .neutral)
+            #expect(output.lastPathComponent == Self.staged)
+            #expect(try planned(movie).isEmpty)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [Self.staged])
+        }
+    }
+
+    @Test("A video that cannot be cleaned leaves no copy and is not changed")
+    func failedCleanLeavesNothing() throws {
+        let root = try TestFixtures.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let movie = root.appendingPathComponent("bad.mov")
+        let bytes = box("ftyp") + box("what", Data(count: 8))
+        try bytes.write(to: movie)
+        for placement in [MediaCleaner.Placement.besideOriginal, .inPlace] {
+            #expect(throws: MovieCleanerError.self) {
+                try MediaCleaner().clean(movie, placement: placement, naming: .original)
+            }
+        }
+        #expect(try Data(contentsOf: movie) == bytes)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["bad.mov"])
+    }
+
     @Test("Handles 64-bit box sizes and 64-bit times")
     func handlesLargeForms() throws {
         let root = try TestFixtures.makeTempDirectory()

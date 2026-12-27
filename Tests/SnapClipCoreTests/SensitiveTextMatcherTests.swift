@@ -29,6 +29,34 @@ struct SensitiveTextMatcherTests {
         #expect(kinds("+66 81 234 5678") == [.phone])
     }
 
+    @Test("Thai ID numbers, bank accounts, and Thai password labels are found")
+    func findsThaiData() {
+        #expect(kinds("1-1017-00230-70-8") == [.nationalID])
+        #expect(kinds("1 1017 00230 70 8") == [.nationalID])
+        #expect(kinds("เลขบัตรประชาชน 1101700230708") == [.nationalID])
+        #expect(kinds("National ID: 1101700230708") == [.nationalID])
+        #expect(kinds("เลขประจำตัวประชาชน", "1101700230708") == [.nationalID])
+        #expect(kinds("123-4-56789-0") == [.bankAccount])
+        #expect(kinds("เลขที่บัญชี 1234567890") == [.bankAccount])
+        #expect(kinds("บัญชีธนาคาร", " 123 456 7890 ") == [.bankAccount])
+        #expect(kinds("รหัสผ่าน: Hunter22x") == [.secret])
+        #expect(kinds("รหัสผ่านคือ Sunny2569!") == [.secret])
+        #expect(kinds("พาสเวิร์ด 849201") == [.secret])
+    }
+
+    @Test("A labelled number is matched without its label")
+    func matchesLabelledRange() throws {
+        let line = "เลขที่บัญชี 1234567890 ธนาคาร"
+        let match = try #require(SensitiveTextMatcher.matches(in: [line]).first)
+        #expect(line[match.range] == "1234567890")
+    }
+
+    @Test("A number under an unrelated line needs its own label")
+    func labelReachesOnlyTheNextLine() {
+        #expect(kinds("เลขที่บัญชี", "ธนาคาร", "1234567890").isEmpty)
+        #expect(kinds("บัญชี", "1234567890 คำสั่งซื้อ").isEmpty)
+    }
+
     @Test("The matched range covers the value and not its neighbours")
     func matchesExactRange() throws {
         let line = "Contact jane.doe@example.com today"
@@ -47,7 +75,18 @@ struct SensitiveTextMatcherTests {
         "let token = try await session.token()",
         "192.168.100.200",
         "Total 1,234,567.89",
-        "/usr/local/share/applications/preferences/window.json"
+        "/usr/local/share/applications/preferences/window.json",
+        // Passes the ID check digit, but nothing says it is an ID.
+        "1101700230708",
+        "timestamp 1735689600000",
+        "Order 1234567890123",
+        "คำสั่งซื้อ 1234567890",
+        "1-1017-00230-70-9",
+        "เลขบัตรประชาชน 1101700230709",
+        "บัญชีผู้ใช้ 1234567890",
+        "ลืมรหัสผ่าน?",
+        "รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร",
+        "2026-12-28 14:35:07"
     ])
     func ignoresOrdinaryText(_ line: String) {
         #expect(kinds(line).isEmpty)

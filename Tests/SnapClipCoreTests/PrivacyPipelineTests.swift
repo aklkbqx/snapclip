@@ -167,8 +167,8 @@ struct PrivacyPipelineTests {
     }
 }
 
-@Suite("ImageCleaner")
-struct ImageCleanerTests {
+@Suite("MediaCleaner")
+struct MediaCleanerTests {
     private func withImage(
         _ name: String,
         type: UTType = .png,
@@ -185,11 +185,11 @@ struct ImageCleanerTests {
     @Test("Writes a clean copy beside the original and leaves the original alone")
     func cleansBesideOriginal() throws {
         try withImage("holiday.png") { root, file, data in
-            let neutral = try ImageCleaner().clean(file, placement: .besideOriginal, naming: .neutral)
+            let neutral = try MediaCleaner().clean(file, placement: .besideOriginal, naming: .neutral)
             #expect(try /image-[0-9a-f]{8}\.png/.wholeMatch(in: neutral.lastPathComponent) != nil)
-            let named = try ImageCleaner().clean(file, placement: .besideOriginal, naming: .original)
+            let named = try MediaCleaner().clean(file, placement: .besideOriginal, naming: .original)
             #expect(named.lastPathComponent == "holiday-clean.png")
-            let again = try ImageCleaner().clean(file, placement: .besideOriginal, naming: .original)
+            let again = try MediaCleaner().clean(file, placement: .besideOriginal, naming: .original)
             #expect(again != named)
             for output in [neutral, named, again] {
                 #expect(output.deletingLastPathComponent().path == root.path)
@@ -203,7 +203,7 @@ struct ImageCleanerTests {
     func cleansToDirectory() throws {
         try withImage("a.heic", type: .heic) { root, file, data in
             let folder = root.appendingPathComponent("out/nested")
-            let output = try ImageCleaner().clean(file, placement: .directory(folder), naming: .original)
+            let output = try MediaCleaner().clean(file, placement: .directory(folder), naming: .original)
             #expect(output.path == folder.appendingPathComponent("a-clean.png").path)
             #expect(try Data(contentsOf: file) == data)
         }
@@ -217,7 +217,7 @@ struct ImageCleanerTests {
             let link = root.appendingPathComponent("link.jpeg")
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
 
-            _ = try ImageCleaner().clean(link, placement: .inPlace, naming: .neutral)
+            _ = try MediaCleaner().clean(link, placement: .inPlace, naming: .neutral)
 
             #expect(try !ImageFixtures.leaksMarker(Data(contentsOf: file)))
             #expect(Set(ImageFixtures.extendedAttributes(of: file)).isSubset(of: ["com.apple.provenance"]))
@@ -231,17 +231,17 @@ struct ImageCleanerTests {
     @Test("In-place cleaning refuses to change the file format")
     func refusesFormatChange() throws {
         try withImage("a.heic", type: .heic) { (_, file, data) throws in
-            #expect(throws: ImageCleanerError.formatWouldChange(from: "heic", to: "png")) {
-                try ImageCleaner().clean(file, placement: .inPlace, naming: .neutral)
+            #expect(throws: MediaCleanerError.formatWouldChange(from: "heic", to: "png")) {
+                try MediaCleaner().clean(file, placement: .inPlace, naming: .neutral)
             }
             #expect(try Data(contentsOf: file) == data)
         }
     }
 
-    @Test("Rejects files that are not images")
-    func rejectsVideo() {
-        #expect(throws: ImageCleanerError.notAnImage("clip.mov")) {
-            try ImageCleaner().clean(URL(fileURLWithPath: "/tmp/clip.mov"), placement: .inPlace, naming: .neutral)
+    @Test("Rejects files that are not images or videos")
+    func rejectsOtherFiles() {
+        #expect(throws: MediaCleanerError.unsupportedType("notes.txt")) {
+            try MediaCleaner().clean(URL(fileURLWithPath: "/tmp/notes.txt"), placement: .inPlace, naming: .neutral)
         }
     }
 }

@@ -244,6 +244,123 @@ struct CaptureEditingTests {
         #expect(center(try Data(contentsOf: saved)) == [0, 0, 0, 255])
     }
 
+    /// Fails on the first pixel that is not black inside `boxes` (top-left origin) or changed outside them.
+    private static func expectCovered(_ data: Data, _ boxes: [CGRect]) {
+        let before = ImageFixtures.sRGBPixels(picture())
+        let after = ImageFixtures.sRGBPixels(ImageFixtures.image(data))
+        guard after.count == before.count else {
+            Issue.record("size changed")
+            return
+        }
+        for y in 0..<100 {
+            for x in 0..<200 {
+                let i = (y * 200 + x) * 4
+                let covered = boxes.contains { $0.contains(CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5)) }
+                let expected = covered ? [0, 0, 0, 255] : Array(before[i..<i + 4])
+                guard Array(after[i..<i + 4]) == expected else {
+                    Issue.record("pixel \(x),\(y) is \(Array(after[i..<i + 4])), expected \(expected)")
+                    return
+                }
+            }
+        }
+    }
+
+    @Test("Areas chosen by hand turn black everywhere and nothing else changes")
+    func coverReplacesBoth() async throws {
+        let session = try Session(detector: nil)
+        let saved = try #require(try await session.capture())
+        let editor = try await session.editor()
+        #expect(try await editor.imageToCover().width == 200)
+
+        // Exact pixels, a box that ends inside a pixel, and one that runs off the top right corner.
+        let edit = try await editor.cover([
+            CGRect(x: 0.1, y: 0.2, width: 0.15, height: 0.1),
+            CGRect(x: 100.5 / 200, y: 0.5, width: 10.0 / 200, height: 0.055),
+            CGRect(x: 0.95, y: 0.95, width: 0.5, height: 0.5)
+        ])
+        let boxes = [
+            CGRect(x: 20, y: 70, width: 30, height: 10),
+            CGRect(x: 100, y: 44, width: 11, height: 6),
+            CGRect(x: 190, y: 0, width: 10, height: 5)
+        ]
+        Self.expectCovered(edit.imageData, boxes)
+        #expect(edit.clipboardUpdated)
+        #expect(edit.fileUpdate == .updated)
+        #expect(!edit.sensitiveTextRemains)
+        #expect(try Data(contentsOf: saved) == edit.imageData)
+        #expect(session.pasteboard.writes.last?.data == edit.imageData)
+        #expect(try MetadataSanitizer.foreignParts(in: edit.imageData).isEmpty)
+        #expect(ImageFixtures.extendedAttributes(of: saved).allSatisfy { !$0.contains("kMDItem") })
+
+        // The covered pixels are gone for good, with or without the frame.
+        _ = try await editor.setFramed(true)
+        let framed = try await editor.cover([CGRect(x: 0, y: 0, width: 0.05, height: 0.1)])
+        #expect(ImageFixtures.image(framed.imageData).width == 264)
+        #expect(try await editor.imageToCover().width == 200)
+        _ = try await editor.setFramed(false)
+        Self.expectCovered(try Data(contentsOf: saved), boxes + [CGRect(x: 0, y: 90, width: 10, height: 10)])
+    }
+
+    @Test("Choosing nothing changes nothing")
+    func coverNeedsAnArea() async throws {
+        let session = try Session(detector: nil)
+        let saved = try #require(try await session.capture())
+        let original = try Data(contentsOf: saved)
+        let editor = try await session.editor()
+        for regions in [[], [CGRect.zero], [CGRect(x: 1.2, y: 0, width: 0.5, height: 0.5)]] {
+            await #expect(throws: CaptureEditError.nothingToCover) { try await editor.cover(regions) }
+        }
+        #expect(try Data(contentsOf: saved) == original)
+        #expect(session.pasteboard.writes.count == 1)
+    }
+
+    @Test("The warning stays until every finding is covered")
+    func coverKeepsWarningForTheRest() async throws {
+        let other = CGRect(x: 0.1, y: 0.1, width: 0.1, height: 0.1)
+        let session = try Session(detector: StubDetector([
+            SensitiveFinding(kind: .email, bounds: Self.region), SensitiveFinding(kind: .phone, bounds: other)
+        ]))
+        _ = try await session.capture()
+        try await session.presenter.waitForWarning()
+        let editor = try await session.editor()
+        #expect(try await editor.setFramed(false).sensitiveTextRemains)
+        // Only half of the second finding.
+        #expect(try await editor.cover([Self.region, CGRect(x: 0.1, y: 0.1, width: 0.05, height: 0.1)]).sensitiveTextRemains)
+        #expect(try await editor.cover([other]).sensitiveTextRemains == false)
+    }
+
+    @Test("Text covered before recognition finishes raises no warning")
+    func coverBeforeRecognition() async throws {
+        let detector = StubDetector([SensitiveFinding(kind: .email, bounds: Self.region)], open: false)
+        let session = try Session(detector: detector)
+        _ = try await session.capture()
+        _ = try await (try await session.editor()).cover([Self.region.insetBy(dx: -0.01, dy: -0.01)])
+        await detector.open()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(await session.presenter.warnings.isEmpty)
+    }
+
+    @Test("Drags map to the same part of the image at any size and direction")
+    func dragsMapToImage() throws {
+        // 400x200 pixels shown at half size, centred with 50 points above and below.
+        let selection = CoverSelection(imageSize: CGSize(width: 400, height: 200), in: CGRect(x: 0, y: 0, width: 200, height: 200))
+        #expect(selection.imageRect == CGRect(x: 0, y: 50, width: 200, height: 100))
+        let expected = CGRect(x: 0.25, y: 0.5, width: 0.25, height: 0.25)
+        let a = CGPoint(x: 50, y: 100), b = CGPoint(x: 100, y: 125)
+        for (start, end) in [(a, b), (b, a), (CGPoint(x: 50, y: 125), CGPoint(x: 100, y: 100))] {
+            #expect(selection.region(from: start, to: end) == expected)
+        }
+        #expect(selection.viewRect(for: expected) == CGRect(x: 50, y: 100, width: 50, height: 25))
+        // Dragging past the edge covers up to the edge.
+        #expect(selection.region(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 900, y: 900))
+            == CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5))
+        #expect(selection.region(from: a, to: a) == nil)
+        #expect(selection.region(from: .zero, to: CGPoint(x: 200, y: 40)) == nil)
+        // Small images are not enlarged past the limit.
+        #expect(CoverSelection(imageSize: CGSize(width: 10, height: 10), in: CGRect(x: 0, y: 0, width: 100, height: 100), maxScale: 2)
+            .imageRect == CGRect(x: 40, y: 40, width: 20, height: 20))
+    }
+
     @Test("A saved file that was edited or moved is left alone")
     func leavesForeignFilesAlone() async throws {
         let session = try Session(detector: nil)
@@ -272,6 +389,9 @@ struct CaptureEditingTests {
         #expect(!edit.clipboardUpdated)
         #expect(edit.fileUpdate == .updated)
         #expect(try Data(contentsOf: first) == edit.imageData)
+        let covered = try await older.cover([Self.region])
+        #expect(!covered.clipboardUpdated)
+        #expect(covered.fileUpdate == .updated)
         #expect(session.pasteboard.writes.count == writes)
     }
 
@@ -339,7 +459,8 @@ struct CaptureEditingTests {
 
         for (size, width, height) in [(13.0, 900, 400), (26.0, 1600, 900), (26.0, 5120, 2880), (26.0, 6016, 3384)] {
             let lines = ["Release notes for Tuesday", "token \(secrets[0])", "mail \(secrets[1]) now",
-                         "card \(secrets[2])", "tel \(secrets[3])", "Nothing else to see here"]
+                         "card \(secrets[2])", "tel \(secrets[3])", "เลขบัตรประชาชน 1101700230708",
+                         "เลขที่บัญชี 1234567890", "Nothing else to see here"]
             let data = ImageFixtures.encode([Self.text(lines, size: size, width: width, height: height)], as: .png)
             var findings: [SensitiveFinding] = []
             let elapsed = try await clock.measure { findings = try await detector.findings(in: data) }

@@ -12,6 +12,8 @@ public final class FloatingThumbnailController: PreviewPresenting {
     private var card: ThumbnailPreviewView?
     private var editor: (any CaptureEditing)?
     private var isEditing = false
+    /// Outlives its card: a new capture must not close a window the user is drawing in.
+    private var coverWindow: CoverWindow?
     /// A card with a warning stays long enough to read it and press the button.
     private static let warningDismissSeconds = 10.0
 
@@ -195,6 +197,11 @@ public final class FloatingThumbnailController: PreviewPresenting {
                     self?.edit(done: "Redacted") { try await editor.redact() }
                 }
             },
+            onCover: editor.map { editor in
+                { [weak self] in
+                    self?.openCoverWindow(for: editor)
+                }
+            },
             onFrameChange: editor.map { editor in
                 { [weak self] framed in
                     self?.edit(done: framed ? "Framed" : "Copied", framed: framed) { try await editor.setFramed(framed) }
@@ -251,6 +258,73 @@ public final class FloatingThumbnailController: PreviewPresenting {
                 card.showEditFailure()
             }
             if !card.isHovered { scheduleDismiss(after: Self.warningDismissSeconds) }
+        }
+    }
+
+    /// Holds the card open, like any other edit, until the window closes.
+    private func openCoverWindow(for editor: any CaptureEditing) {
+        // One window at a time; it may belong to an earlier capture.
+        if let coverWindow {
+            coverWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        guard !isEditing, !isDismissing, let card, self.editor?.id == editor.id else { return }
+        isEditing = true
+        dismissTimer?.invalidate()
+        card.setEditing(true)
+        Task {
+            guard let image = try? await editor.imageToCover() else {
+                if endCovering(editor.id) { card.showEditFailure() }
+                return
+            }
+            guard self.editor?.id == editor.id, !isDismissing, coverWindow == nil else { return }
+            showCoverWindow(image, for: editor, card: card)
+        }
+    }
+
+    private func showCoverWindow(_ image: CGImage, for editor: any CaptureEditing, card: ThumbnailPreviewView) {
+        let window = CoverWindow(
+            image: image,
+            on: panel?.screen ?? NSScreen.main,
+            apply: { [weak self] regions in
+                let edit = try await editor.cover(regions)
+                guard let self, self.editor?.id == editor.id, !self.isDismissing else {
+                    return Self.message(for: edit)
+                }
+                self.currentFileURL = edit.fileURL
+                card.show(edit, done: "Covered", framed: nil)
+                return nil
+            },
+            onClose: { [weak self] in
+                self?.coverWindow = nil
+                self?.endCovering(editor.id)
+            }
+        )
+        coverWindow = window
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Lets the card close again. Returns false when another card has replaced it.
+    @discardableResult
+    private func endCovering(_ editorID: UUID) -> Bool {
+        guard editor?.id == editorID, !isDismissing, let card else { return false }
+        isEditing = false
+        card.setEditing(false)
+        if !card.isHovered { scheduleDismiss(after: Self.warningDismissSeconds) }
+        return true
+    }
+
+    /// What the card would have said if it were still open. Nil when everything that could change did.
+    private static func message(for edit: CaptureEdit) -> String? {
+        switch (edit.fileUpdate, edit.clipboardUpdated) {
+        case (.updated, _), (.notKept, true):
+            return nil
+        case (.leftUnchanged, true):
+            return "Only the clipboard was covered. The saved file was moved, edited, or locked."
+        case (.leftUnchanged, false):
+            return "Nothing was covered. The saved file was moved, edited, or locked."
+        case (.notKept, false):
+            return "Not copied: the clipboard now holds a newer capture."
         }
     }
 

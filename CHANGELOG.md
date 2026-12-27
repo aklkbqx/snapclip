@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+- Add a Cover button to every screenshot card. Drag boxes over anything you want to hide; they become solid black in both the clipboard and the saved file.
+- Warn about Thai national ID numbers, Thai bank account numbers, and passwords labelled in Thai. Recognition now makes a second pass for Thai text, so the warning takes a little longer to appear.
+- Add `clipboardOnThisMacOnly` (defaults to `false`) to keep copied captures from being shared with your other Apple devices through Universal Clipboard.
+- `snapclip clean` now also cleans `.mov` and `.mp4` videos, without compressing them again.
+
 ## 0.4.0 (2026-12-26)
 
 - Remove metadata from every screenshot before it reaches the clipboard or `destinationDirectory`: EXIF, XMP, text, timestamps, monitor-specific colour profiles, and the extended attributes macOS adds. PNG and JPEG are cleaned without re-encoding, except when a monitor profile has to be converted; HEIC, TIFF, and WebP become PNG. Finder and Spotlight no longer list saved files as screenshots.

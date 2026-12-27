@@ -35,6 +35,8 @@ public struct SnapClipConfig: Codable, Equatable, Sendable {
     public var maxLogSizeBytes: Int
     public var watchScreenRecordings: Bool
     public var copyScreenRecordingsToClipboard: Bool
+    /// Keeps copies off the clipboard that macOS shares with the user's other Apple devices.
+    public var clipboardOnThisMacOnly: Bool
     public var stripMetadata: Bool
     /// Looks for emails, phone numbers, card numbers, and keys on this Mac and offers to cover them.
     public var detectSensitiveText: Bool
@@ -55,6 +57,7 @@ public struct SnapClipConfig: Codable, Equatable, Sendable {
         maxLogSizeBytes: Int = 1_048_576,
         watchScreenRecordings: Bool = true,
         copyScreenRecordingsToClipboard: Bool = true,
+        clipboardOnThisMacOnly: Bool = false,
         stripMetadata: Bool = true,
         detectSensitiveText: Bool = true,
         fileNaming: FileNaming = .neutral
@@ -71,6 +74,7 @@ public struct SnapClipConfig: Codable, Equatable, Sendable {
         self.maxLogSizeBytes = maxLogSizeBytes
         self.watchScreenRecordings = watchScreenRecordings
         self.copyScreenRecordingsToClipboard = copyScreenRecordingsToClipboard
+        self.clipboardOnThisMacOnly = clipboardOnThisMacOnly
         self.stripMetadata = stripMetadata
         self.detectSensitiveText = detectSensitiveText
         self.fileNaming = fileNaming
@@ -102,6 +106,7 @@ public struct SnapClipConfig: Codable, Equatable, Sendable {
             maxLogSizeBytes: max(16_384, partial.maxLogSizeBytes ?? defaults.maxLogSizeBytes),
             watchScreenRecordings: partial.watchScreenRecordings ?? defaults.watchScreenRecordings,
             copyScreenRecordingsToClipboard: partial.copyScreenRecordingsToClipboard ?? defaults.copyScreenRecordingsToClipboard,
+            clipboardOnThisMacOnly: partial.clipboardOnThisMacOnly ?? defaults.clipboardOnThisMacOnly,
             stripMetadata: partial.stripMetadata ?? defaults.stripMetadata,
             detectSensitiveText: partial.detectSensitiveText ?? defaults.detectSensitiveText,
             fileNaming: partial.fileNaming ?? defaults.fileNaming
@@ -165,6 +170,7 @@ private struct PartialConfig: Codable {
     var maxLogSizeBytes: Int?
     var watchScreenRecordings: Bool?
     var copyScreenRecordingsToClipboard: Bool?
+    var clipboardOnThisMacOnly: Bool?
     var stripMetadata: Bool?
     var detectSensitiveText: Bool?
     var fileNaming: FileNaming?

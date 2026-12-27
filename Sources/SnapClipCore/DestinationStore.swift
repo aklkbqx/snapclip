@@ -85,11 +85,37 @@ public struct DestinationStore: Sendable {
 
     /// Writes `data` as a new file, so it carries none of the extended attributes macOS put on the staged capture.
     public func writeToDestination(_ data: Data, fileName: String, toDirectory directory: URL) throws -> URL {
+        try placeNewFile(named: fileName, in: directory) { try data.write(to: $0) }
+    }
+
+    /// Copies a file and gives it its final name only after `prepare` has changed the copy. A failure leaves no copy.
+    public func copyToDestination(
+        _ sourceURL: URL,
+        fileName: String,
+        toDirectory directory: URL,
+        prepare: (URL) throws -> Void
+    ) throws -> URL {
+        let fm = FileManager.default
+        return try placeNewFile(named: fileName, in: directory) { copy in
+            try fm.copyItem(at: sourceURL, to: copy)
+            // The copy of a locked or read-only file is locked or read-only too.
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: copy.path)
+            let mode = try fm.attributesOfItem(atPath: copy.path)[.posixPermissions] as? Int ?? 0o600
+            try fm.setAttributes([.posixPermissions: mode | 0o200], ofItemAtPath: copy.path)
+            try prepare(copy)
+            // A copy keeps the original's dates, which tell when it was recorded.
+            let now = Date()
+            try fm.setAttributes([.creationDate: now, .modificationDate: now], ofItemAtPath: copy.path)
+        }
+    }
+
+    /// Lets `create` write a hidden temporary file, then moves it to a free name. A failure leaves nothing behind.
+    private func placeNewFile(named fileName: String, in directory: URL, create: (URL) throws -> Void) throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         let tempURL = directory.appendingPathComponent(".snapclip-tmp-\(UUID().uuidString)")
         do {
-            try data.write(to: tempURL)
+            try create(tempURL)
             let destURL = uniqueDestinationURL(for: fileName, in: directory)
             try fm.moveItem(at: tempURL, to: destURL)
             return destURL

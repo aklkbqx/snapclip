@@ -62,6 +62,7 @@ struct ConfigAndDefaultsTests {
         #expect(loaded.copyScreenRecordingsToClipboard == true)
         #expect(loaded.stripMetadata == true)
         #expect(loaded.detectSensitiveText == true)
+        #expect(loaded.clipboardOnThisMacOnly == false)
         #expect(loaded.fileNaming == .neutral)
         #expect(loaded.destinationURL(homeDirectory: dir.path).path == dir.appendingPathComponent("Desktop").path)
     }
@@ -72,10 +73,11 @@ struct ConfigAndDefaultsTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let configPath = dir.appendingPathComponent("config.json")
 
-        try Data(#"{"stripMetadata": false, "fileNaming": "original", "detectSensitiveText": false}"#.utf8).write(to: configPath)
+        try Data(#"{"stripMetadata": false, "fileNaming": "original", "detectSensitiveText": false, "clipboardOnThisMacOnly": true}"#.utf8).write(to: configPath)
         let loaded = try SnapClipConfig.load(from: configPath.path, homeDirectory: dir.path)
         #expect(loaded.stripMetadata == false)
         #expect(loaded.detectSensitiveText == false)
+        #expect(loaded.clipboardOnThisMacOnly == true)
         #expect(loaded.fileNaming == .original)
 
         try Data(#"{"fileNaming": "secret"}"#.utf8).write(to: configPath)

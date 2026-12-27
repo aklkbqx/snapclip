@@ -90,7 +90,7 @@ public final class VisionSensitiveContentDetector: SensitiveContentDetecting {
         )
     }
 
-    /// Text in an overlap is found twice, so boxes that mostly cover each other become one.
+    /// Text in an overlap or in both language passes is found twice, so boxes that mostly cover each other become one.
     static func merge(_ finding: SensitiveFinding, into result: inout [SensitiveFinding]) {
         let duplicate = result.firstIndex { other in
             let shared = other.bounds.intersection(finding.bounds)
@@ -103,13 +103,30 @@ public final class VisionSensitiveContentDetector: SensitiveContentDetecting {
         )
     }
 
-    private static func recognizeTile(_ image: CGImage) throws -> [SensitiveFinding] {
+    private static let readsThai: Bool = {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["en-US"]
+        return ((try? request.supportedRecognitionLanguages()) ?? []).contains("th-TH")
+    }()
+
+    /// Reads the tile twice. One pass for both languages misreads long keys, and an English pass cannot read Thai labels.
+    private static func recognizeTile(_ image: CGImage) throws -> [SensitiveFinding] {
+        let handler = VNImageRequestHandler(cgImage: image)
+        let english = try findings(using: handler, languages: ["en-US"])
+        guard readsThai else { return english }
+        // A failed Thai pass must not lose what the English pass found.
+        return english + ((try? findings(using: handler, languages: ["th-TH", "en-US"])) ?? [])
+    }
+
+    private static func findings(
+        using handler: VNImageRequestHandler, languages: [String]
+    ) throws -> [SensitiveFinding] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = languages
         // Correction would "fix" keys and addresses into dictionary words.
         request.usesLanguageCorrection = false
-        try VNImageRequestHandler(cgImage: image).perform([request])
+        try handler.perform([request])
 
         let lines = (request.results ?? []).compactMap { observation in
             observation.topCandidates(1).first.map { (text: $0, bounds: observation.boundingBox) }
