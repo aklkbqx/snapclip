@@ -10,12 +10,8 @@ fi
 swift test
 make build
 
-./dist/snapclip version >/dev/null
-./dist/snapclip --help >/dev/null
-./dist/snapclip config show >/dev/null
-./dist/snapclip donate --json >/dev/null
-
 python3 - <<'PY'
+import json
 import os
 import pathlib
 import re
@@ -24,6 +20,23 @@ import sys
 
 root = pathlib.Path.cwd()
 errors = []
+
+def cli(*args, status=0):
+    result = subprocess.run(["./dist/snapclip", *args], capture_output=True, text=True)
+    if result.returncode != status:
+        raise SystemExit(f"Unexpected exit {result.returncode} from {args}")
+    return result
+
+version = cli("version").stdout.strip()
+assert re.fullmatch(r"snapclip \d+\.\d+\.\d+", version)
+assert cli("--help").stdout.startswith("SnapClip " + version.split()[1])
+assert isinstance(json.loads(cli("config", "show").stdout)["keepFile"], bool)
+donation = json.loads(cli("donate", "--json").stdout)
+assert donation["opened"] is False and donation["url"] == donation["github_sponsors"]
+assert cli("unknown", status=2).stderr.startswith("Unknown command 'unknown'.")
+assert cli("clean", "--bad", status=1).stderr.strip() == "snapclip error: Unknown option for clean: --bad"
+assert cli("install", "--migrate-agent", status=1).stderr.startswith("snapclip error:")
+print("CLI smoke checks passed")
 
 def git_paths(*flags):
     data = subprocess.check_output(["git", "ls-files", "-z", *flags])

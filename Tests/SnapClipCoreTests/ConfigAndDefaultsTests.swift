@@ -119,6 +119,25 @@ struct ConfigAndDefaultsTests {
         #expect(store.object(forKey: "target-screenshot") == nil)
     }
 
+    @Test("Failed upgrades roll back current settings without replacing the uninstall backup")
+    func interruptedUpgrade() throws {
+        let home = try TestFixtures.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let store = InMemoryDefaultsStore(initial: ["location": "/tmp/before-install"])
+        let config = SnapClipConfig()
+        let manager = SystemDefaultsManager(store: store, homeDirectory: home.path)
+        try manager.applyInstallDefaults(config: config)
+        store.set("/tmp/before-upgrade", forKey: "location")
+        store.removeObject(forKey: "target")
+        #expect(throws: POSIXError.self) {
+            _ = try manager.withInstallDefaults(config: config) { throw POSIXError(.EIO) }
+        }
+        #expect(store.string(forKey: "location") == "/tmp/before-upgrade")
+        #expect(store.object(forKey: "target") == nil)
+        #expect(try manager.restoreDefaultsFromBackup(config: config))
+        #expect(store.string(forKey: "location") == "/tmp/before-install")
+    }
+
     @Test("Doctor reports healthy when configured and flags drift, backlog, and conflicting agent")
     func doctorDetectsHealthyAndDriftedStates() throws {
         let home = try TestFixtures.makeTempDirectory()
@@ -214,6 +233,15 @@ struct ConfigAndDefaultsTests {
         lock1.release()
         try lock2.acquire()
         lock2.release()
+    }
+
+    @Test("Migration never removes the active plist on case-insensitive volumes")
+    func legacyAgentLabels() {
+        let active = SystemDefaultsManager.launchAgentLabel
+        for label in [active, active.uppercased(), "Com.SnapClip.Agent", "", "-x", "../other"] {
+            #expect(!SystemDefaultsManager.isLegacyAgentLabel(label))
+        }
+        #expect(SystemDefaultsManager.isLegacyAgentLabel("org.example.old-agent"))
     }
 
     @Test("Donate report resolves GitHub Sponsors URL and rejects unknown channels")

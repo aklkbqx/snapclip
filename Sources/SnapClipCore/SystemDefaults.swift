@@ -134,6 +134,11 @@ public struct SystemDefaultsManager: Sendable {
         config.stateURL(homeDirectory: homeDirectory).appendingPathComponent("backup-defaults.json")
     }
 
+    package static func isLegacyAgentLabel(_ label: String) -> Bool {
+        !label.isEmpty && !label.hasPrefix("-") && !label.contains("/") &&
+            label.caseInsensitiveCompare(launchAgentLabel) != .orderedSame
+    }
+
     public func launchAgentPlistURL(label: String = Self.launchAgentLabel) -> URL {
         URL(fileURLWithPath: homeDirectory)
             .appendingPathComponent("Library/LaunchAgents/\(label).plist")
@@ -198,15 +203,7 @@ public struct SystemDefaultsManager: Sendable {
         let backupURL = backupFileURL(config: config)
         var createdBackup = false
         if !fm.fileExists(atPath: backupURL.path) {
-            let backup = ScreencaptureDefaultsBackup(
-                location: store.string(forKey: "location"),
-                locationScreenshot: store.string(forKey: "location-screenshot"),
-                locationScreenRecording: store.string(forKey: "location-screenrecording"),
-                showThumbnail: store.object(forKey: "show-thumbnail") != nil ? store.bool(forKey: "show-thumbnail") : nil,
-                target: store.string(forKey: "target"),
-                targetScreenshot: store.string(forKey: "target-screenshot"),
-                targetScreenRecording: store.string(forKey: "target-screenrecording")
-            )
+            let backup = snapshotDefaults()
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(backup).write(to: backupURL, options: .atomic)
@@ -235,6 +232,37 @@ public struct SystemDefaultsManager: Sendable {
         let data = try Data(contentsOf: backupURL)
         let backup = try JSONDecoder().decode(ScreencaptureDefaultsBackup.self, from: data)
 
+        restore(backup)
+        try? fm.removeItem(at: backupURL)
+        return true
+    }
+
+    /// Keep the first uninstall backup separate from the preferences active at upgrade time.
+    package func withInstallDefaults(config: SnapClipConfig, perform: () throws -> Void) throws -> Bool {
+        let previous = snapshotDefaults()
+        let created = try applyInstallDefaults(config: config)
+        do {
+            try perform()
+            return created
+        } catch {
+            restore(previous)
+            throw error
+        }
+    }
+
+    private func snapshotDefaults() -> ScreencaptureDefaultsBackup {
+        ScreencaptureDefaultsBackup(
+            location: store.string(forKey: "location"),
+            locationScreenshot: store.string(forKey: "location-screenshot"),
+            locationScreenRecording: store.string(forKey: "location-screenrecording"),
+            showThumbnail: store.object(forKey: "show-thumbnail") != nil ? store.bool(forKey: "show-thumbnail") : nil,
+            target: store.string(forKey: "target"),
+            targetScreenshot: store.string(forKey: "target-screenshot"),
+            targetScreenRecording: store.string(forKey: "target-screenrecording")
+        )
+    }
+
+    private func restore(_ backup: ScreencaptureDefaultsBackup) {
         restoreOrRemoveString(backup.location, forKey: "location")
         restoreOrRemoveString(backup.locationScreenshot, forKey: "location-screenshot")
         restoreOrRemoveString(backup.locationScreenRecording, forKey: "location-screenrecording")
@@ -246,9 +274,6 @@ public struct SystemDefaultsManager: Sendable {
         } else {
             store.removeObject(forKey: "show-thumbnail")
         }
-
-        try? fm.removeItem(at: backupURL)
-        return true
     }
 
     /// Renders a valid XML LaunchAgent property list invoking `binaryPath run`.

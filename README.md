@@ -22,7 +22,7 @@ With stock macOS, `Cmd+Shift+4` saves a file but does not copy it, and the file 
 - **Warns about secrets.** If a screenshot seems to show a password, key, email address, card number, phone number, Thai ID number, or Thai bank account number, the card offers to cover it. The check runs on your Mac.
 - **No permissions.** macOS still takes the screenshot, so SnapClip needs no Screen Recording or Accessibility access.
 
-A small preview card shows up in the corner without taking focus. Drag it into another app, click to open it in Preview, or hover for Trash, Close, a button that covers areas you choose with solid black boxes, and a button that adds a presentation frame.
+A small preview card shows up in the corner without taking focus. Drag it into another app (hold Option to send only the screenshot pixels), click to open it in Preview, or hover for Trash, Close, a button that covers areas you choose with solid black boxes, and a button that adds a presentation frame.
 
 ## Install
 
@@ -55,7 +55,7 @@ The two most common changes go in `~/.config/snapclip/config.json`:
 ```
 
 - `destinationDirectory`: where screenshots are saved (default `~/Desktop`).
-- `keepFile`: set to `false` to copy to the clipboard only and keep no file.
+- `keepFile`: set to `false` for clipboard-only screenshots. If the copy fails twice, choose Retry Copy, Save As, or Discard in a recovery window. This works even with previews off. Resolve these windows before quitting or upgrading. See [recovery and storage](docs/how-it-works.md#clipboard-recovery).
 
 - `fileNaming`: set to `"original"` to keep the macOS name, such as `Screenshot 2026-12-25 at 10.30.00.png`.
 - `clipboardOnThisMacOnly`: set to `true` so copies are not shared with your iPhone, iPad, or other Macs through Universal Clipboard.
@@ -68,7 +68,7 @@ All options and commands: [docs/reference.md](docs/reference.md).
 snapclip clean photo.jpg old-screenshot.png recording.mov
 ```
 
-This saves cleaned copies next to the originals. Add `--in-place` to change the originals instead. Some videos, such as those with extra location or motion tracks from a phone, are refused rather than partly cleaned.
+This saves cleaned copies next to the originals. Add `--in-place` to replace the originals. Allow space for a temporary copy of each video. Some videos, such as those with extra location or motion tracks from a phone, are refused rather than partly cleaned.
 
 ## FAQ
 

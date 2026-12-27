@@ -25,6 +25,10 @@ let package = Package(
             dependencies: ["SnapClipCore", "SnapClipUI"]
         ),
         .testTarget(
+            name: "SnapClipUITests",
+            dependencies: ["SnapClipUI", "SnapClipCore"]
+        ),
+        .testTarget(
             name: "SnapClipCoreTests",
             dependencies: ["SnapClipCore"]
         )

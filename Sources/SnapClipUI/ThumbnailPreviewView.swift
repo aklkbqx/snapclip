@@ -69,7 +69,7 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         case (.video, .some):
             toolTip = "Click to open recording, drag to another app, right-click to dismiss"
         case (.image, .some):
-            toolTip = "Click to open in Preview, drag to another app, right-click to dismiss"
+            toolTip = "Click to open, drag the file, or Option-drag only the image"
         case (.blocked, _):
             toolTip = "Metadata could not be removed, so this capture was not copied or saved. The original is in SnapClip's failed folder."
         default:
@@ -176,8 +176,8 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         button.isHidden = false
         addSubview(button)
         redactButton = button
-        setBadge("Sensitive", isWarning: true)
-        toolTip = "This capture may show: \(found). It is already on the clipboard."
+        if badge?.isWarning != true { setBadge("Sensitive", isWarning: true) }
+        toolTip = "This capture may show: \(found). Check before sharing."
     }
 
     func setEditing(_ editing: Bool) {
@@ -188,6 +188,7 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
     func show(_ edit: CaptureEdit, done: String, framed: Bool?) {
         if let updated = NSImage(data: edit.imageData) { image = updated }
         fileURL = edit.fileURL
+        trashButton?.isEnabled = fileURL != nil
         if let framed {
             isFramed = framed
             let label = framed ? "Remove presentation frame" : "Add presentation frame"
@@ -212,9 +213,14 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         } else {
             setBadge(done, isWarning: false)
             toolTip = fileURL == nil ? "Drag to another app, right-click to dismiss"
-                : "Click to open in Preview, drag to another app, right-click to dismiss"
+                : "Click to open, drag the file, or Option-drag only the image"
         }
         needsDisplay = true
+    }
+
+    func showCopyFailure() {
+        setBadge("Saved only", isWarning: true)
+        toolTip = "Saved to disk. The clipboard could not be updated."
     }
 
     func showEditFailure() {
@@ -226,6 +232,7 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
 
     private func setBadge(_ text: String, isWarning: Bool) {
         badge = (text, isWarning)
+        setAccessibilityLabel(text)
         needsDisplay = true
     }
 
@@ -248,6 +255,7 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
             btn.title = symbolName == "xmark" ? "×" : "⌫"
         }
         btn.toolTip = accessibilityLabel
+        btn.setAccessibilityLabel(accessibilityLabel)
         btn.target = self
         btn.action = action
         btn.alphaValue = 0.0
@@ -463,7 +471,16 @@ final class ThumbnailPreviewView: NSView, NSDraggingSource {
         if case .blocked = mediaKind { return }
         // Mid-edit the file may still hold the pixels being covered.
         if isEditing { return }
-        let writer: any NSPasteboardWriting = (fileURL as NSURL?) ?? image
+        let writer: any NSPasteboardWriting
+        switch PreviewDrag.payload(for: mediaKind, hasFile: fileURL != nil, option: event.modifierFlags.contains(.option)) {
+        case .file:
+            guard let fileURL else { return }
+            writer = fileURL as NSURL
+        case .image:
+            writer = image
+        case .none:
+            return
+        }
         let draggingItem = NSDraggingItem(pasteboardWriter: writer)
         draggingItem.setDraggingFrame(bounds, contents: image)
         beginDraggingSession(with: [draggingItem], event: event, source: self)

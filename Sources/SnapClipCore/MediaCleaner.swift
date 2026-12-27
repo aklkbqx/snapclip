@@ -38,6 +38,7 @@ public struct MediaCleaner: Sendable {
         guard SupportedMedia.isImage(extension: original.pathExtension) else {
             throw MediaCleanerError.unsupportedType(input.lastPathComponent)
         }
+        let revision = try FileRevision(original)
         let image = try MetadataSanitizer.sanitize(Data(contentsOf: original))
 
         switch placement {
@@ -46,7 +47,7 @@ public struct MediaCleaner: Sendable {
         case .directory(let directory):
             return try writeCopy(of: image, original: input, to: directory, naming: naming)
         case .inPlace:
-            try replace(original, with: image)
+            try replace(original, with: image, matching: revision)
             return original
         }
     }
@@ -55,7 +56,7 @@ public struct MediaCleaner: Sendable {
         let directory: URL
         switch placement {
         case .inPlace:
-            try MovieMetadataCleaner.clean(original)
+            try store.replaceMovie(original, prepare: MovieMetadataCleaner.clean)
             return original
         case .besideOriginal: directory = input.deletingLastPathComponent()
         case .directory(let chosen): directory = chosen
@@ -81,12 +82,12 @@ public struct MediaCleaner: Sendable {
         return try store.writeToDestination(image.data, fileName: name, toDirectory: directory)
     }
 
-    private func replace(_ original: URL, with image: SanitizedImage) throws {
+    private func replace(_ original: URL, with image: SanitizedImage, matching revision: FileRevision) throws {
         let currentExtension = original.pathExtension.lowercased()
         let normalized = currentExtension == "jpeg" ? "jpg" : currentExtension
         guard normalized == image.fileExtension else {
             throw MediaCleanerError.formatWouldChange(from: currentExtension, to: image.fileExtension)
         }
-        try store.overwrite(original, with: image.data)
+        try store.overwrite(original, with: image.data, matching: revision)
     }
 }

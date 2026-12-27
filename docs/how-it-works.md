@@ -24,12 +24,20 @@ SnapClip does not capture your screen or listen to the keyboard. macOS's own `sc
 1. Sorts pending captures oldest-first, so quick bursts keep their order.
 2. Waits until the media is complete: images check format trailers, byte stability, and `ImageIO` pixel dimensions; screen recordings wait without blocking screenshots until `AVFoundation` reports a finalized playable asset and size stops changing.
 3. For screenshots, removes metadata in memory and checks the result (see [Metadata cleaning](#metadata-cleaning)).
-4. Writes the cleaned PNG plus LZW-compressed TIFF onto a single `NSPasteboardItem`.
-5. Saves the cleaned image as a new file in `destinationDirectory` (adding a number if the name is taken) and removes the staged original.
+4. Writes the cleaned PNG and, when enabled and verified, an LZW-compressed TIFF onto a single `NSPasteboardItem`.
+5. With `keepFile` enabled, saves the cleaned image as a new file in `destinationDirectory` (adding a number if the name is taken) and removes the staged original.
 6. For screen recordings, removes metadata inside the file, moves it into `destinationDirectory`, and copies its URL to the clipboard (`public.file-url`) when `copyScreenRecordingsToClipboard` is on.
-7. Displays the bottom-right corner preview card.
+7. Displays the bottom-right corner preview card when enabled. Drag a saved file normally or Option-drag a screenshot to send its pixels. A recording always needs its file. If an edit cannot update the file, dragging sends only the edited image.
 
 Files are matched by extension (`png`, `jpg`, `jpeg`, `heic`, `tiff`, `tif`, `webp`, plus `mov` / `mp4` when `watchScreenRecordings` is on), not by an English `Screenshot` prefix, so localized macOS file names work.
+
+## Clipboard recovery
+
+SnapClip checks the clipboard change count again after encoding. A new capture or a copy from another app cancels pending automatic writes and edits to the old clipboard item. A failed screenshot write gets one retry after 120 ms. If the file was saved, the preview says `Saved only`.
+
+If neither destination received the screenshot, a separate window offers **Retry Copy**, **Save As**, or **Discard**, even with previews off. Retry Copy is an explicit request to replace the current clipboard. The window holds the image in memory with your metadata settings applied. It has no timeout. Quitting, restarting, or upgrading SnapClip closes it and loses that in-memory copy.
+
+In clipboard-only mode SnapClip removes the staging file after a successful copy or handoff to a recovery window. Up to three windows can be open. Further unsent screenshots remain in staging for a later scan. With file saving enabled, a failed save moves the original to the `failed` folder under the state directory when possible. Staged and failed originals can still have metadata. Review them before sharing.
 
 ## Metadata cleaning
 
@@ -51,7 +59,7 @@ What cleaning does not cover:
 - Technical details a player needs, such as the picture size, frame rate, and codec of a recording.
 - The file's creation date on your own disk.
 
-`snapclip clean` treats existing files the same way. A cleaned copy of a video gets new file dates. `--in-place` changes the file itself, so its creation date on your disk stays. Videos with a kind of track SnapClip does not know, such as the location or motion data some phones add, are refused and left unchanged.
+`snapclip clean` treats existing files the same way. A cleaned copy of a video gets new file dates. For an existing video, `--in-place` cleans and checks a temporary copy in the same folder before replacing the original. This keeps its creation date and can require space for another full copy. Videos with a kind of track SnapClip does not know, such as the location or motion data some phones add, are refused and left unchanged.
 
 `snapclip doctor` cleans a small test image (`metadata_clean`) to confirm this still works on your macOS version.
 
@@ -59,7 +67,7 @@ What cleaning does not cover:
 
 After a screenshot is copied, saved, and shown, SnapClip reads its text with Apple's Vision framework on your Mac. If it finds something that looks like a password, key, email address, card number, phone number, Thai national ID number, or Thai bank account number, the card shows `Sensitive` and a Redact button. Redact paints solid black boxes into the picture and replaces both the clipboard and the saved file, so the covered text is not in either one.
 
-SnapClip logs only what kind of text it found and how many times, never the text itself. Set `detectSensitiveText` to `false` to turn this off.
+The daemon logs detection without including the recognized text, its category, or the capture path. Set `detectSensitiveText` to `false` to turn this off.
 
 What the warning does not cover:
 

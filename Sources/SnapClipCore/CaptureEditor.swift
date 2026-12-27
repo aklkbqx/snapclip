@@ -29,6 +29,7 @@ public enum CaptureEditError: LocalizedError, Equatable {
 /// Edits offered on the preview card for one capture.
 public protocol CaptureEditing: Sendable {
     var id: UUID { get }
+    var initiallyCopied: Bool { get }
     /// Covers the sensitive text found so far with solid boxes.
     func redact() async throws -> CaptureEdit
     /// The capture without its frame, upright, to choose areas on.
@@ -37,6 +38,10 @@ public protocol CaptureEditing: Sendable {
     func cover(_ regions: [CGRect]) async throws -> CaptureEdit
     /// Adds or removes the presentation frame.
     func setFramed(_ framed: Bool) async throws -> CaptureEdit
+}
+
+public extension CaptureEditing {
+    var initiallyCopied: Bool { true }
 }
 
 /// Holds one capture while its card is open and writes edits to the clipboard and the saved file.
@@ -60,6 +65,7 @@ actor CaptureEditor: CaptureEditing {
     }
 
     nonisolated let id: UUID
+    nonisolated let initiallyCopied: Bool
     private var base: Picture
     private var isFramed = false
     private var findings: [SensitiveFinding] = []
@@ -79,11 +85,13 @@ actor CaptureEditor: CaptureEditing {
         fileURL: URL?,
         includeTiff: Bool,
         pasteboardWriter: any PasteboardWriting,
+        initiallyCopied: Bool = true,
         store: DestinationStore,
         isLatestCapture: @escaping @Sendable () -> Bool,
         logger: any SnapClipLogging
     ) {
         self.id = id
+        self.initiallyCopied = initiallyCopied
         self.base = Picture(artifact)
         self.fileURL = fileURL
         self.savedDigest = artifact.sha256
@@ -153,7 +161,7 @@ actor CaptureEditor: CaptureEditing {
         logger.log("\(action) screenshot: clipboard \(clipboardUpdated ? "updated" : "not updated"), file \(fileUpdate)")
         return CaptureEdit(
             imageData: picture.data,
-            fileURL: fileURL,
+            fileURL: fileUpdate == .updated ? fileURL : nil,
             clipboardUpdated: clipboardUpdated,
             fileUpdate: fileUpdate,
             sensitiveTextRemains: !findings.isEmpty
@@ -163,38 +171,28 @@ actor CaptureEditor: CaptureEditing {
     private func updateFile(with picture: Picture) -> CaptureEdit.FileUpdate {
         guard let url = fileURL else { return .notKept }
         do {
+            let revision = try FileRevision(url)
             // Only a file that still holds what SnapClip wrote may be replaced.
             guard CapturedArtifact.sha256Hex(of: try Data(contentsOf: url)) == savedDigest else {
-                logger.log("left \(url.lastPathComponent) unchanged: another app edited it")
+                logger.log("another app changed the saved image")
                 return .leftUnchanged
             }
             if Self.normalizedExtension(url.pathExtension) == Self.normalizedExtension(picture.fileExtension) {
-                try store.overwrite(url, with: picture.data)
+                try store.overwrite(url, with: picture.data, matching: revision)
             } else {
-                fileURL = try replace(url, withDifferentFormat: picture)
+                fileURL = try replace(url, withDifferentFormat: picture, matching: revision)
             }
             savedDigest = CapturedArtifact.sha256Hex(of: picture.data)
             return .updated
         } catch {
-            logger.log("could not update \(url.lastPathComponent): \(error.localizedDescription)")
+            logger.log("could not update saved image")
             return .leftUnchanged
         }
     }
 
-    private func replace(_ url: URL, withDifferentFormat picture: Picture) throws -> URL {
+    private func replace(_ url: URL, withDifferentFormat picture: Picture, matching revision: FileRevision) throws -> URL {
         let name = url.deletingPathExtension().appendingPathExtension(picture.fileExtension).lastPathComponent
-        let replacement = try store.writeToDestination(
-            picture.data,
-            fileName: name,
-            toDirectory: url.deletingLastPathComponent()
-        )
-        do {
-            try FileManager.default.removeItem(at: url)
-        } catch {
-            try? FileManager.default.removeItem(at: replacement)
-            throw error
-        }
-        return replacement
+        return try store.replaceFormat(of: url, matching: revision, with: picture.data, named: name)
     }
 
     private static func normalizedExtension(_ ext: String) -> String {

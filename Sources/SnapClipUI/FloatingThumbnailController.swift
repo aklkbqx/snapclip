@@ -4,9 +4,10 @@ import SnapClipCore
 
 /// Presents a non-activating floating screenshot preview on the display where the mouse cursor resides.
 @MainActor
-public final class FloatingThumbnailController: PreviewPresenting {
+public final class FloatingThumbnailController: PreviewPresenting, CaptureRecovering {
     private var panel: NSPanel?
-    private var dismissTimer: Timer?
+    private let dismissal = PreviewDismissal()
+    private var recoveries: [UUID: RecoveryPanel] = [:]
     private var currentFileURL: URL?
     private var isDismissing = false
     private var card: ThumbnailPreviewView?
@@ -18,6 +19,24 @@ public final class FloatingThumbnailController: PreviewPresenting {
     private static let warningDismissSeconds = 10.0
 
     public init() {}
+
+    public func offerRecovery(
+        data: Data, fileExtension: String, retry: @escaping @Sendable () async -> Bool
+    ) -> Bool {
+        guard recoveries.count < 3 else {
+            recoveries.values.forEach { $0.showStagingNotice() }
+            return false
+        }
+        let id = UUID()
+        let window = RecoveryPanel(data: data, suffix: fileExtension, retry: retry) { [weak self] in
+            self?.recoveries[id] = nil
+        }
+        let offset = CGFloat(recoveries.count) * 28
+        window.setFrameOrigin(NSPoint(x: window.frame.minX + offset, y: window.frame.minY - offset))
+        recoveries[id] = window
+        window.orderFrontRegardless()
+        return true
+    }
 
     nonisolated public func showPreview(
         imageData: Data,
@@ -210,13 +229,14 @@ public final class FloatingThumbnailController: PreviewPresenting {
             onHoverChange: { [weak self] hovering in
                 guard let self, !self.isDismissing, !self.isEditing else { return }
                 if hovering {
-                    self.dismissTimer?.invalidate()
+                    self.dismissal.cancel()
                 } else {
                     self.scheduleDismiss(after: hoverDismissSeconds)
                 }
             }
         )
 
+        if editor?.initiallyCopied == false { view.showCopyFailure() }
         panel.contentView = view
         card = view
         panel.alphaValue = 0.0
@@ -241,7 +261,7 @@ public final class FloatingThumbnailController: PreviewPresenting {
     ) {
         guard !isEditing, !isDismissing, let card, let editorID = editor?.id else { return }
         isEditing = true
-        dismissTimer?.invalidate()
+        dismissal.cancel()
         card.setEditing(true)
         Task {
             let result: Result<CaptureEdit, any Error>
@@ -270,7 +290,7 @@ public final class FloatingThumbnailController: PreviewPresenting {
         }
         guard !isEditing, !isDismissing, let card, self.editor?.id == editor.id else { return }
         isEditing = true
-        dismissTimer?.invalidate()
+        dismissal.cancel()
         card.setEditing(true)
         Task {
             guard let image = try? await editor.imageToCover() else {
@@ -324,17 +344,12 @@ public final class FloatingThumbnailController: PreviewPresenting {
         case (.leftUnchanged, false):
             return "Nothing was covered. The saved file was moved, edited, or locked."
         case (.notKept, false):
-            return "Not copied: the clipboard now holds a newer capture."
+            return "The clipboard changed or could not be updated."
         }
     }
 
     private func scheduleDismiss(after seconds: TimeInterval) {
-        dismissTimer?.invalidate()
-        dismissTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                self?.animateOut()
-            }
-        }
+        dismissal.schedule(after: seconds) { [weak self] in self?.animateOut() }
     }
 
     private func openInPreview() {
@@ -348,8 +363,7 @@ public final class FloatingThumbnailController: PreviewPresenting {
     private func animateOut() {
         guard !isDismissing, let panel = self.panel else { return }
         isDismissing = true
-        dismissTimer?.invalidate()
-        dismissTimer = nil
+        dismissal.cancel()
 
         let exitFrame = panel.frame.offsetBy(dx: panel.frame.width + 30, dy: 0)
         NSAnimationContext.runAnimationGroup({ context in
@@ -373,8 +387,7 @@ public final class FloatingThumbnailController: PreviewPresenting {
 
     private func dismissImmediately() {
         isDismissing = false
-        dismissTimer?.invalidate()
-        dismissTimer = nil
+        dismissal.cancel()
         panel?.orderOut(nil)
         panel = nil
         card = nil

@@ -22,6 +22,8 @@ brew upgrade snapclip
 snapclip install
 ```
 
+Before upgrading, save or copy any images in recovery windows. Restarting the agent clears them. If the new agent fails to load, the installer restores the settings active just before the upgrade and attempts to reload the previous agent. The original uninstall backup stays separate.
+
 From `0.4.0`, screenshots and screen recordings are saved without metadata and under a neutral name such as `image-7f3a9c2e.png`. To go back to the old behaviour, set this in `~/.config/snapclip/config.json` and run `snapclip install` again:
 
 ```json

@@ -5,11 +5,14 @@ import UniformTypeIdentifiers
 
 /// Writes encoded image payloads and file URLs to the system clipboard (or a test double).
 public protocol PasteboardWriting: Sendable {
+    /// Returns a writer scoped to the current clipboard revision, including subsequent edits.
+    @MainActor func scoped(isCurrent: @escaping @Sendable () -> Bool) -> any PasteboardWriting
     func writeImage(data: Data, contentType: UTType, includeTiff: Bool) async -> Bool
     func writeFileURL(_ url: URL) async -> Bool
 }
 
 public extension PasteboardWriting {
+    @MainActor func scoped(isCurrent: @escaping @Sendable () -> Bool) -> any PasteboardWriting { self }
     func writeFileURL(_ url: URL) async -> Bool { false }
 }
 
@@ -31,12 +34,20 @@ public enum PasteboardImageEncoder {
         contentType: UTType,
         includeTiff: Bool
     ) -> EncodedPasteboardPayload? {
+        encode(data: data, contentType: contentType, includeTiff: includeTiff) {
+            try? MetadataSanitizer.sanitize($0).data
+        }
+    }
+
+    static func encode(
+        data: Data, contentType: UTType, includeTiff: Bool, verifyPNG: (Data) -> Data?
+    ) -> EncodedPasteboardPayload? {
         let pngData: Data?
         if contentType == .png {
             pngData = data
         } else {
             // ImageIO adds its own EXIF block when it writes PNG.
-            pngData = transcodeToPNG(data).map { (try? MetadataSanitizer.sanitize($0).data) ?? $0 }
+            pngData = transcodeToPNG(data).flatMap(verifyPNG)
         }
         guard let validPNG = pngData else { return nil }
 
@@ -48,8 +59,7 @@ public enum PasteboardImageEncoder {
     }
 
     public static func transcodeToPNG(_ data: Data) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        guard let cgImage = try? MetadataSanitizer.uprightImage(in: data) else {
             return nil
         }
         let mutableData = NSMutableData()
@@ -67,17 +77,38 @@ public enum PasteboardImageEncoder {
     }
 
     public static func encodeCompressedTIFF(fromPNGOrImageData data: Data) -> Data? {
-        guard let rep = NSBitmapImageRep(data: data) else { return nil }
-        return rep.tiffRepresentation(using: .lzw, factor: 0) ?? rep.tiffRepresentation
+        // The cleaned PNG carries the original display scale. CGImage alone would lose it.
+        guard let rep = NSBitmapImageRep(data: data),
+              let bytes = rep.tiffRepresentation(using: .lzw, factor: 0) ?? rep.tiffRepresentation,
+              let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              properties[kCGImagePropertyExifDictionary] == nil,
+              properties[kCGImagePropertyGPSDictionary] == nil,
+              properties[kCGImagePropertyIPTCDictionary] == nil else { return nil }
+        let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        let privateFields = [kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, kCGImagePropertyTIFFArtist,
+                             kCGImagePropertyTIFFDateTime, kCGImagePropertyTIFFImageDescription]
+        return privateFields.contains(where: { tiff[$0] != nil }) ? nil : bytes
     }
 }
 
 /// Writes screenshot images atomically onto `NSPasteboard.general`.
 public final class SystemPasteboardWriter: PasteboardWriting {
     let options: NSPasteboard.ContentsOptions
+    private let lease: ClipboardLease?
+
+    private init(options: NSPasteboard.ContentsOptions, lease: ClipboardLease) {
+        self.options = options
+        self.lease = lease
+    }
+
+    @MainActor public func scoped(isCurrent: @escaping @Sendable () -> Bool) -> any PasteboardWriting {
+        SystemPasteboardWriter(options: options, lease: ClipboardLease(board: .general, isCurrent: isCurrent))
+    }
 
     /// With `thisMacOnly`, macOS does not offer the contents to the user's other devices.
     public init(thisMacOnly: Bool = false) {
+        lease = nil
         options = thisMacOnly ? .currentHostOnly : []
     }
 
@@ -92,11 +123,11 @@ public final class SystemPasteboardWriter: PasteboardWriting {
 
         return await MainActor.run {
             let item = NSPasteboardItem()
-            var wrote = item.setData(payload.pngData, forType: .png)
+            guard item.setData(payload.pngData, forType: .png) else { return false }
             if let tiffData = payload.tiffData {
-                wrote = item.setData(tiffData, forType: .tiff) || wrote
+                _ = item.setData(tiffData, forType: .tiff)
             }
-            guard wrote else { return false }
+            if let lease { return lease.write(item, options: options) }
             return Self.write(item, to: .general, options: options)
         }
     }
@@ -104,7 +135,8 @@ public final class SystemPasteboardWriter: PasteboardWriting {
     public func writeFileURL(_ url: URL) async -> Bool {
         guard FileManager.default.fileExists(atPath: url.path) else { return false }
         return await MainActor.run {
-            Self.write(url as NSURL, to: .general, options: options)
+            if let lease { return lease.write(url as NSURL, options: options) }
+            return Self.write(url as NSURL, to: .general, options: options)
         }
     }
 

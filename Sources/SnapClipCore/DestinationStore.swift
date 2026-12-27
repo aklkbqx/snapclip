@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Manages chronological discovery, collision-safe placement, and trash operations for staged media files.
@@ -16,6 +17,8 @@ public struct DestinationStore: Sendable {
         }
 
         let filtered = urls.filter { url in
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true else { return false }
             let ext = url.pathExtension.lowercased()
             if SupportedMedia.isImage(extension: ext) { return true }
             return includeVideos && SupportedMedia.isVideo(extension: ext)
@@ -65,21 +68,74 @@ public struct DestinationStore: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         let destURL = uniqueDestinationURL(for: fileName ?? sourceURL.lastPathComponent, in: directory)
+        // Never overwrite a file created after the name lookup. Only EXDEV warrants a copy.
         do {
-            try fm.moveItem(at: sourceURL, to: destURL)
+            try moveExclusively(sourceURL, to: destURL)
             return destURL
+        } catch let error as POSIXError where error.code == .EXDEV {
+            return try copyAcrossVolumes(from: sourceURL, to: destURL) { try fm.removeItem(at: $0) }
+        }
+    }
+
+    private func moveExclusively(_ source: URL, to destination: URL) throws {
+        guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    func copyAcrossVolumes(from source: URL, to destination: URL, removeSource: (URL) throws -> Void) throws -> URL {
+        try publishReplacement(from: source, matching: FileRevision(source), to: destination, create: {
+            try FileManager.default.copyItem(at: source, to: $0)
+        }, removeSource: removeSource)
+    }
+
+    func replaceFormat(of source: URL, matching revision: FileRevision, with data: Data, named name: String) throws -> URL {
+        let destination = uniqueDestinationURL(for: name, in: source.deletingLastPathComponent())
+        return try publishReplacement(from: source, matching: revision, to: destination, create: {
+            try data.write(to: $0)
+        }, removeSource: { try FileManager.default.removeItem(at: $0) })
+    }
+
+    private func publishReplacement(
+        from source: URL, matching original: FileRevision, to destination: URL,
+        create: (URL) throws -> Void, removeSource: (URL) throws -> Void
+    ) throws -> URL {
+        let fm = FileManager.default
+        let temp = destination.deletingLastPathComponent().appendingPathComponent(".snapclip-tmp-\(UUID())")
+        defer { try? fm.removeItem(at: temp) }
+        try create(temp)
+        let copy = try FileRevision(temp)
+        try original.check(source)
+        try moveExclusively(temp, to: destination)
+        do {
+            try copy.check(destination)
+            try original.check(source)
+            try removeSource(source)
         } catch {
-            // Cross-volume moves can fail if staging and destination reside on different filesystems.
-            let tempURL = directory.appendingPathComponent(".snapclip-tmp-\(UUID().uuidString)")
-            try fm.copyItem(at: sourceURL, to: tempURL)
-            do {
-                try fm.moveItem(at: tempURL, to: destURL)
-                try? fm.removeItem(at: sourceURL)
-                return destURL
-            } catch {
-                try? fm.removeItem(at: tempURL)
-                throw error
-            }
+            // Roll back only while the original and our published copy are both intact.
+            try original.check(source)
+            try copy.check(destination)
+            try fm.removeItem(at: destination)
+            throw error
+        }
+        return destination
+    }
+
+    /// A user's existing video must survive even if cleaning stops between header writes.
+    func replaceMovie(_ original: URL, prepare: (URL) throws -> Void) throws {
+        let fm = FileManager.default
+        let temp = original.deletingLastPathComponent().appendingPathComponent(".snapclip-tmp-\(UUID())")
+        let revision = try FileRevision(original)
+        let created = try fm.attributesOfItem(atPath: original.path)[.creationDate]
+        defer { try? fm.removeItem(at: temp) }
+        try fm.copyItem(at: original, to: temp)
+        try prepare(temp)
+        if let created {
+            try fm.setAttributes([.creationDate: created], ofItemAtPath: temp.path)
+        }
+        try revision.check(original)
+        guard rename(temp.path, original.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
     }
 
@@ -117,7 +173,7 @@ public struct DestinationStore: Sendable {
         do {
             try create(tempURL)
             let destURL = uniqueDestinationURL(for: fileName, in: directory)
-            try fm.moveItem(at: tempURL, to: destURL)
+            try moveExclusively(tempURL, to: destURL)
             return destURL
         } catch {
             try? fm.removeItem(at: tempURL)
@@ -127,12 +183,17 @@ public struct DestinationStore: Sendable {
 
     /// Atomically replaces the bytes of an existing file and keeps its permissions.
     public func overwrite(_ url: URL, with data: Data) throws {
+        try overwrite(url, with: data, matching: FileRevision(url))
+    }
+
+    func overwrite(_ url: URL, with data: Data, matching revision: FileRevision) throws {
         let fm = FileManager.default
         let permissions = try fm.attributesOfItem(atPath: url.path)[.posixPermissions]
         let tempURL = url.deletingLastPathComponent().appendingPathComponent(".snapclip-tmp-\(UUID().uuidString)")
         do {
             try data.write(to: tempURL)
             if let permissions { try fm.setAttributes([.posixPermissions: permissions], ofItemAtPath: tempURL.path) }
+            try revision.check(url)
             // rename(2) swaps the file atomically; FileManager.replaceItemAt would carry the old extended attributes over.
             guard rename(tempURL.path, url.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

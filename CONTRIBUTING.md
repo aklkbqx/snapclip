@@ -23,6 +23,10 @@ make verify    # build and run the tests
 make install   # install to ~/.local/bin/snapclip
 ```
 
+## Measuring capture latency
+
+Run `SNAPCLIP_BENCHMARK=1 swift test --filter CaptureBenchmarkTests` on an idle Mac. The benchmark times 20 consecutive reads of a synthetic 4K PNG through cleaning, encoding and publication to an isolated pasteboard, with TIFF off and on. It also times header cleaning on one sparse 2 GiB movie. Record the build configuration, load and Mac model with the results. Peak memory is cumulative for the test process. These timings exclude the watcher, rendering and system screenshot delay.
+
 ## Packaging a release
 
 Build a universal (`arm64` + `x86_64`) archive, `SHA256SUMS`, and the Homebrew formula under `dist/packages/`:

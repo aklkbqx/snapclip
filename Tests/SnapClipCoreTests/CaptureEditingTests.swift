@@ -374,6 +374,7 @@ struct CaptureEditingTests {
         try FileManager.default.removeItem(at: saved)
         let edit = try await editor.setFramed(false)
         #expect(edit.fileUpdate == .leftUnchanged)
+        #expect(edit.fileURL == nil)
         #expect(edit.clipboardUpdated)
         #expect(try session.files().isEmpty)
     }

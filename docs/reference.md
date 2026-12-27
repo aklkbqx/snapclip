@@ -8,7 +8,7 @@
 | `snapclip uninstall` | Unload the `LaunchAgent` and restore the backed-up `screencapture` settings |
 | `snapclip status [--json]` | Print agent health, how many captures are waiting, and the destination folder |
 | `snapclip doctor [--json] [--conflict-agent <label>]` | Check the binary, folders, `screencapture` settings, `launchd` state, and metadata cleaning |
-| `snapclip clean <file>... [--output <dir>] [--in-place] [--json]` | Save copies of images and `.mov` / `.mp4` videos without metadata next to the originals, or in `--output`. `--in-place` changes the originals. Exits with 1 if any file fails; the others are still cleaned |
+| `snapclip clean <file>... [--output <dir>] [--in-place] [--json]` | Save copies of images and `.mov` / `.mp4` videos without metadata next to the originals, or in `--output`. `--in-place` replaces originals after cleaning. A video needs temporary space in its folder. Exits with 1 if any file fails; the others are still cleaned |
 | `snapclip config [show\|init\|path]` | Print the active config, write the defaults to a file, or print the file path |
 | `snapclip donate [github] [--open] [--json]` | Print the GitHub Sponsors URL, or open it in your browser |
 | `snapclip version` | Print the installed version |
@@ -52,7 +52,7 @@ Every key is optional; omitted keys use these defaults:
 | Key | Meaning |
 | --- | --- |
 | `destinationDirectory` | Where finished screenshots are saved |
-| `keepFile` | `false` copies to the clipboard only and removes the file (same as `snapclip run --clipboard-only`) |
+| `keepFile` | `false` enables clipboard-only screenshots. A failed copy can open a [recovery window](how-it-works.md#clipboard-recovery) even with `--no-preview` |
 | `stripMetadata` | Remove metadata from screenshots and screen recordings before they are copied or saved. HEIC, TIFF, and WebP images become PNG |
 | `fileNaming` | `"neutral"` saves captures under a random name such as `image-7f3a9c2e.png` or `video-7f3a9c2e.mov`; `"original"` keeps the macOS name. With `"original"`, `snapclip clean` names copies `<name>-clean` |
 | `detectSensitiveText` | Look for passwords, keys, email addresses, card numbers, phone numbers, Thai ID numbers, and Thai bank account numbers in each screenshot, on this Mac, and warn on the preview card. Needs `showFloatingPreview` |

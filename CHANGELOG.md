@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 (2026-12-28)
+
+- Retry a failed screenshot copy once. If there is no saved file, offer Retry Copy, Save As, and Discard even with previews off. Resolve recovery windows before quitting.
+- Check clipboard ownership again before writing. Edits leave newer clipboard content alone. Option-drag sends screenshot pixels without the file URL.
+- Check converted PNG and TIFF data before publishing. Omit capture names, paths, and text categories from normal daemon logs.
+- Clean existing videos on a temporary copy before replacing them with `clean --in-place`. Protect files changed during processing and handle failed moves across volumes.
+- Restore the previous capture preferences on a failed LaunchAgent upgrade and retain the original uninstall backup.
+
 ## 0.5.0 (2026-12-28)
 
 - Add a Cover button to every screenshot card. Drag boxes over anything you want to hide; they become solid black in both the clipboard and the saved file.

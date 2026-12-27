@@ -19,7 +19,8 @@ public final class CaptureWatcher: @unchecked Sendable {
     private var pendingRescan = false
     private var isStopped = false
     private var failureCounts: [String: Int] = [:]
-    private var copiedDigests = BoundedKeyValueCache<String, String>(capacity: 128)
+    // Retry only cleanup for a delivered image. Never infer a clipboard write from a save.
+    private var pendingCleanup = BoundedKeyValueCache<String, FileRevision>(capacity: 128)
 
     public init(
         config: SnapClipConfig,
@@ -87,7 +88,7 @@ public final class CaptureWatcher: @unchecked Sendable {
         }
         source.resume()
 
-        logger.log("started watching \(stagingDir.path) (keepFile=\(config.keepFile), preview=\(config.showFloatingPreview))")
+        logger.log("started watching staging directory")
         stateQueue.async { [weak self] in
             self?.scanStagingOnStateQueue()
         }
@@ -185,30 +186,49 @@ public final class CaptureWatcher: @unchecked Sendable {
                 clearFailureCount(for: url.path)
                 if let artifact {
                     let result = await pipeline.runVideoPipeline(artifact, destinationDirectory: destinationDir)
-                    if case .blockedUncleanRecording = result {
+                    switch result {
+                    case .blockedUncleanRecording, .skippedIncomplete:
                         quarantineUnreadableFile(at: url)
+                    default:
+                        break
                     }
                 }
                 return false
             }
         }
 
-        guard let artifact = await stabilityReader.readCompleteImage(at: url) else {
-            return handleIncompleteCandidate(url: url)
+        guard let revision = try? FileRevision(url) else { return handleIncompleteCandidate(url: url) }
+        if stateQueue.sync(execute: { pendingCleanup[name] == revision }) {
+            do {
+                try revision.check(url)
+                try FileManager.default.removeItem(at: url)
+                stateQueue.sync { pendingCleanup[name] = nil }
+            } catch {
+                logger.log("failed to remove delivered capture")
+            }
+            return false
         }
 
-        clearFailureCount(for: url.path)
-        let previousDigest: String? = stateQueue.sync { copiedDigests[name] }
-        let outcome = await pipeline.runImagePipeline(
-            artifact,
-            alreadyCopiedDigest: previousDigest,
-            destinationDirectory: destinationDir
-        )
-        stateQueue.sync {
-            copiedDigests[name] = outcome.digest
+        guard let artifact = await stabilityReader.readCompleteImage(at: url),
+              (try? FileRevision(url)) == revision else {
+            return handleIncompleteCandidate(url: url)
         }
-        if case .blockedUncleanImage = outcome.result {
+        let outcome = await pipeline.processImage(
+            artifact, alreadyCopiedDigest: nil, destinationDirectory: destinationDir, revision: revision
+        )
+        clearFailureCount(for: url.path)
+        guard (try? FileRevision(url)) == revision else { return false }
+        switch outcome.result {
+        case .processedImage(_, _, let saved):
+            if config.keepFile && saved == nil {
+                quarantineUnreadableFile(at: url)
+            } else if outcome.handedOff {
+                stateQueue.sync { pendingCleanup[name] = revision }
+            }
+        case .blockedUncleanImage:
             quarantineUnreadableFile(at: url)
+        default:
+            break
         }
         return false
     }
@@ -237,17 +257,17 @@ public final class CaptureWatcher: @unchecked Sendable {
             return false
         }
 
-        logger.log("deferring incomplete capture for retry (\(count)/\(maxFailureCycles)): \(url.lastPathComponent)")
+        logger.log("deferring incomplete capture (\(count)/\(maxFailureCycles))")
         return true
     }
 
     private func quarantineUnreadableFile(at url: URL) {
         let failedDir = config.stateURL(homeDirectory: homeDirectory).appendingPathComponent("failed", isDirectory: true)
         do {
-            let quarantined = try destinationStore.moveToDestination(from: url, toDirectory: failedDir)
-            logger.log("quarantined unreadable staging file to \(quarantined.path)")
+            _ = try destinationStore.moveToDestination(from: url, toDirectory: failedDir)
+            logger.log("moved failed capture to recovery folder")
         } catch {
-            logger.log("failed to quarantine unreadable file \(url.lastPathComponent): \(error.localizedDescription)")
+            logger.log("failed to quarantine capture")
         }
     }
 
@@ -280,13 +300,13 @@ public final class CaptureWatcher: @unchecked Sendable {
     private func logConfigurationWarnings(expectedStagingPath: String) {
         let currentScreenshotLocation = defaultsStore.string(forKey: "location-screenshot") ?? defaultsStore.string(forKey: "location")
         if let currentScreenshotLocation, currentScreenshotLocation != expectedStagingPath {
-            logger.log("warning: com.apple.screencapture location-screenshot points to '\(currentScreenshotLocation)' instead of '\(expectedStagingPath)'; run 'snapclip install' to re-sync")
+            logger.log("warning: run snapclip install to restore the screenshot location")
         }
 
         if config.watchScreenRecordings {
             let currentRecordingLocation = defaultsStore.string(forKey: "location-screenrecording") ?? currentScreenshotLocation
             if let currentRecordingLocation, currentRecordingLocation != expectedStagingPath {
-                logger.log("warning: com.apple.screencapture location-screenrecording points to '\(currentRecordingLocation)' instead of '\(expectedStagingPath)'; run 'snapclip install' to route Cmd+Shift+5 recordings through SnapClip")
+                logger.log("warning: run snapclip install to restore the recording location")
             }
         }
 
@@ -296,7 +316,7 @@ public final class CaptureWatcher: @unchecked Sendable {
 
         let screenshotTarget = defaultsStore.string(forKey: "target-screenshot") ?? defaultsStore.string(forKey: "target") ?? "file"
         if screenshotTarget != "file" {
-            logger.log("warning: com.apple.screencapture target-screenshot is '\(screenshotTarget)' instead of 'file'; run 'snapclip install' to restore file + preview capture")
+            logger.log("warning: run snapclip install to restore file capture")
         }
     }
 }

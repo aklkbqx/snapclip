@@ -88,3 +88,40 @@ struct PasteboardWriterTests {
         #expect(missingResult == false)
     }
 }
+
+@Suite("Clipboard publication guards")
+struct PublicationTests {
+    @Test("Reject an unverified conversion")
+    func failedConversion() {
+        let jpeg = TestFixtures.makeValidJPEGData()
+        let result = PasteboardImageEncoder.encode(data: jpeg, contentType: .jpeg, includeTiff: true) { _ in nil }
+        #expect(result == nil)
+    }
+
+    @Test("Rebuilt representations do not contain marked properties")
+    func cleanTypes() throws {
+        let jpeg = ImageFixtures.encode([ImageFixtures.gradient()], as: .jpeg, orientation: 6)
+        let result = try #require(PasteboardImageEncoder.encode(data: jpeg, contentType: .jpeg, includeTiff: true))
+        let tiff = try #require(result.tiffData)
+        for bytes in [result.pngData, tiff] {
+            #expect(!ImageFixtures.leaksMarker(bytes))
+            #expect(StabilityReader.decodePixelDimensions(from: bytes)?.width == 24)
+        }
+    }
+
+    @MainActor
+    @Test("An external copy or newer capture cancels a prepared write")
+    func ownership() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let lease = ClipboardLease(board: board, isCurrent: { true })
+        #expect(lease.write("first" as NSString, options: []))
+        #expect(lease.write("second" as NSString, options: []))
+        board.clearContents()
+        board.setString("outside", forType: .string)
+        #expect(!lease.write("stale edit" as NSString, options: []))
+        let stale = ClipboardLease(board: board, isCurrent: { false })
+        #expect(!stale.write("stale capture" as NSString, options: []))
+        #expect(board.string(forType: .string) == "outside")
+    }
+}
