@@ -6,6 +6,7 @@
 - Warn about Thai national ID numbers, Thai bank account numbers, and passwords labelled in Thai. Recognition now makes a second pass for Thai text, so the warning takes a little longer to appear.
 - Add `clipboardOnThisMacOnly` (defaults to `false`) to keep copied captures from being shared with your other Apple devices through Universal Clipboard.
 - `snapclip clean` now also cleans `.mov` and `.mp4` videos, without compressing them again.
+- Release archives no longer contain the build machine's user name or folder paths.
 
 ## 0.4.0 (2026-12-26)
 
